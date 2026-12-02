@@ -1,5 +1,5 @@
 export interface UsageCounts {
-  calls: number; input_tokens: number; output_tokens: number; total_tokens: number;
+  calls: number; input_tokens: number; output_tokens: number; total_tokens?: number;
   unknown_usage_calls: number; failed_calls: number;
 }
 export interface UsageGroup extends UsageCounts { id: string; label: string }
@@ -13,7 +13,7 @@ export interface UsageSummary {
 }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const counts = (value: unknown): value is UsageCounts => record(value)
-  && ['calls', 'input_tokens', 'output_tokens', 'total_tokens', 'unknown_usage_calls', 'failed_calls']
+  && ['calls', 'input_tokens', 'output_tokens', 'unknown_usage_calls', 'failed_calls']
     .every((key) => Number.isSafeInteger(value[key]) && Number(value[key]) >= 0)
   && Number(value.unknown_usage_calls) <= Number(value.calls) && Number(value.failed_calls) <= Number(value.calls);
 export function isUsageSummary(value: unknown): value is UsageSummary {

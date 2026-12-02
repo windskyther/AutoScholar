@@ -71,12 +71,12 @@ test('automatic overview refresh keeps content and controls through a temporary 
     expect(route.request().method()).toBe('GET');
     sequence++;
     if (unavailable) return route.fulfill({ status: 503, json: { error: { code: 'workbench_store_unavailable' } } });
-    return route.fulfill({ json: { ...overview, answer: `Snapshot ${sequence}` } });
+    return route.fulfill({ json: { ...overview, answer: `## Snapshot ${sequence}` } });
   });
   await connect(page);
   await page.getByRole('link', { name: project.name }).click();
   await page.getByRole('link', { name: task.objective }).click();
-  const output = page.locator('pre.plain-output').filter({ hasText: /^Snapshot \d+$/ });
+  const output = page.getByRole('heading', { level: 2, name: /^Snapshot \d+$/ });
   await expect(output).toBeVisible();
   await expect(page.getByRole('button', { name: '刷新快照', exact: true })).toHaveCount(0);
   const previous = sequence;

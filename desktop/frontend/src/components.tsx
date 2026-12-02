@@ -28,9 +28,9 @@ export function QueryError({ error, retry }: { error: unknown; retry: () => void
 export function PageHeading({ title, subtitle }: { title: string; subtitle?: string }) {
   return <div className="page-heading"><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>;
 }
-export function Metric({ label, value, limit }: { label: string; value: number; limit?: number }) {
+export function Metric({ label, value, limit }: { label: string; value: number | undefined; limit?: number }) {
   return <div className="metric"><span>{label}</span><Space align="baseline">
-    <strong>{value.toLocaleString('zh-CN')}</strong>{limit !== undefined && <span>/ {limit.toLocaleString('zh-CN')}</span>}
+    <strong>{value?.toLocaleString('zh-CN') ?? '—'}</strong>{limit !== undefined && <span>/ {limit.toLocaleString('zh-CN')}</span>}
   </Space></div>;
 }
 export function dateLabel(value: string): string {

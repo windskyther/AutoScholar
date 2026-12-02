@@ -13,6 +13,8 @@ import Controls from './controls';
 import Resources from './resources';
 import DeleteProject from './delete-project';
 import DeleteTask from './delete-task';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import ExportMarkdown from './export-markdown';
 import { usePageReady } from './page-transition';
 import { readResearchEntry } from './research-entry';
@@ -128,7 +130,8 @@ export function ProjectPage() {
           } },
           { title: '模式', dataIndex: 'mode', width: 120 },
           { title: '状态', dataIndex: 'status', width: 140, render: (value: TaskStatus) => <Status value={value} /> },
-          { title: 'Tokens', width: 100, align: 'right', render: (_, item) => (item.metrics.total_tokens ?? 0).toLocaleString('zh-CN') },
+          { title: '输入 Tokens', width: 100, align: 'right', render: (_, item) => item.metrics.input_tokens?.toLocaleString('zh-CN') ?? '—' },
+          { title: '输出 Tokens', width: 100, align: 'right', render: (_, item) => item.metrics.output_tokens?.toLocaleString('zh-CN') ?? '—' },
           { title: '更新时间', dataIndex: 'updated_at', className: 'table-secondary', width: 210, render: dateLabel },
           { title: '操作', width: 120, render: (_, item) => <DeleteTask task={item} projectId={projectId} onDeleted={() => setPage(1)} /> },
         ]} pagination={{ current: page, pageSize: 20, total: tasks.data.total, onChange: setPage }} />}
@@ -179,7 +182,8 @@ export function TaskPage() {
     {session?.capabilities.task_links && <TaskConnections key={taskId} projectId={projectId!} task={data.task} />}
     <div className="metrics-grid">
       <Metric label="模型调用" value={usage.model_calls ?? 0} limit={limits?.model_calls} />
-      <Metric label="总 Tokens" value={usage.total_tokens ?? 0} limit={limits?.total_tokens} />
+      <Metric label="输入 Tokens" value={data.task.metrics.input_tokens} />
+      <Metric label="输出 Tokens" value={data.task.metrics.output_tokens} />
       <Metric label="检索调用" value={usage.search_queries ?? 0} limit={limits?.search_queries} />
       <Metric label="训练次数" value={usage.training_runs ?? 0} limit={limits?.training_runs} />
     </div>
@@ -215,7 +219,14 @@ export function TaskPage() {
     <div className="section-heading"><h2>任务输出</h2><ExportMarkdown key={`export:${taskId}`} taskId={taskId!}
       objective={data.task.objective} available={!!data.answer} /></div>
     {data.answer_truncated && <Alert type="warning" title="输出超过大小上限，下方仅展示部分内容。" />}
-    {data.answer ? <pre className="plain-output">{data.answer}</pre> : <Empty description="任务尚未产生最终输出。" />}
+    {data.answer ? <article className="task-report">
+      <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{
+        img: ({ alt }) => <span>{alt}</span>,
+        a: ({ href, children }) => href && /^https?:\/\//i.test(href)
+          ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>,
+        table: ({ children }) => <div className="report-table"><table>{children}</table></div>,
+      }}>{data.answer}</Markdown>
+    </article> : <Empty description="任务尚未产生最终输出。" />}
     {session?.capabilities.project_evidence && <Suspense fallback={null}>
       <EvidenceReuse taskId={taskId!} projectId={projectId!} running={['queued', 'running'].includes(data.execution?.status ?? data.task.status)} />
     </Suspense>}

@@ -35,7 +35,7 @@ test('real authenticated SSE updates snapshot and paged history through the Vite
   await expect(section.getByText('#55', { exact: true })).toBeVisible();
   await section.getByRole('button', { name: '返回最新' }).click();
   const receipt = await advance(request);
-  await expect(page.locator('.metric').filter({ hasText: '总 Tokens' }).locator('strong')).toHaveText('24');
+  await expect(page.locator('.metric').filter({ hasText: '模型调用' }).locator('strong')).toHaveText('1');
   await expect(page.getByText('writer', { exact: true }).first()).toBeVisible();
   const current = await request.get('/api/workbench/tasks/' + new URL(page.url()).pathname.split('/').at(-1) + '/events', { headers });
   expect((await current.json()).next_cursor).toBe(receipt);

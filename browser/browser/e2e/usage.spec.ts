@@ -46,10 +46,10 @@ async function fixture(page: Page, empty = false, failure = false, includeLegacy
 test('usage shows token and call counts without cache or currency details from older responses', async ({ page }) => {
   await fixture(page, false, false, true);
   await page.goto('/usage');
-  await expect(page.getByTestId('usage-totals')).toContainText('2,000');
+  await expect(page.getByTestId('usage-totals')).toContainText('1,200');
   await expect(page.getByRole('region', { name: '研究阶段用量' })).toContainText('独立复筛');
   await page.getByRole('button', { name: '查看每日明细' }).click();
-  const tokenHeaders = page.getByRole('columnheader', { name: '已确认 Tokens', exact: true });
+  const tokenHeaders = page.getByRole('columnheader', { name: '输出 Tokens', exact: true });
   await expect(tokenHeaders).toHaveCount(3);
   for (const header of await tokenHeaders.all()) await expect(header).toHaveCSS('text-align', 'right');
   await expect(page.getByRole('main').getByText(/缓存复用|已报告.*输入|缓存用量|费用估算|CNY|USD|已估算|缺少价格/)).toHaveCount(0);
@@ -82,8 +82,15 @@ test('usage totals, dimension and API/model/date filters stay read-only and surv
   const queries = await fixture(page);
   await page.goto('/usage');
   await expect(page.getByRole('heading', { name: '用量统计', exact: true })).toBeVisible();
-  await expect(page.getByTestId('usage-totals')).toContainText('2,000');
-  await expect(page.getByText('1 次调用的用量尚未确认', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('usage-totals')).toContainText('1,200');
+  await expect(page.getByTestId('usage-totals')).toContainText('800');
+  const options = page.locator('.usage-dimension .ant-segmented-item');
+  const widths = await options.evaluateAll(items => items.map(item => item.getBoundingClientRect().width));
+  expect(widths).toHaveLength(2);
+  expect(Math.abs(widths[0] - widths[1])).toBeLessThan(1);
+  await page.locator('.usage-section-heading').getByText('输出 Tokens', { exact: true }).click();
+  await expect(page.getByRole('img', { name: '每日输出 Tokens趋势' })).toBeVisible();
+  await page.locator('.usage-section-heading').getByText('输入 Tokens', { exact: true }).click();
   await page.getByText('按模型', { exact: true }).click();
   await expect(page.getByRole('heading', { name: '模型用量分布' })).toBeVisible();
   await page.getByLabel('API 配置', { exact: true }).click();
@@ -95,7 +102,7 @@ test('usage totals, dimension and API/model/date filters stay read-only and surv
   await page.getByLabel('时间范围', { exact: true }).click();
   await page.getByText('最近 7 天', { exact: true }).click();
   await expect.poll(() => queries.at(-1)?.searchParams.get('days')).toBe('7');
-  await expect(page.getByRole('img', { name: '每日已确认 Token趋势' })).toBeVisible();
+  await expect(page.getByRole('img', { name: '每日输入 Tokens趋势' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: '用量统计', exact: true })).toBeVisible();
 });
@@ -105,7 +112,7 @@ test('usage charts and table fit a mobile viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/usage');
   await expect(page.getByTestId('usage-totals')).toBeVisible();
-  await expect(page.getByRole('img', { name: '每日已确认 Token趋势' })).toBeVisible();
+  await expect(page.getByRole('img', { name: '每日输入 Tokens趋势' })).toBeVisible();
   const tableScrollArea = page.getByRole('region', { name: '分组用量' }).locator('.ant-table-content');
   expect(await tableScrollArea.evaluate(element => {
     element.scrollLeft = 100;
