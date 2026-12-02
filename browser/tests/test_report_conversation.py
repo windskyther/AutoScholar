@@ -6,7 +6,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
+from autoscholar.agent.database_models import AgentTaskRow, TaskLinkRow
+from autoscholar.api.workbench_repository import WorkbenchRepository
+from autoscholar.api.workbench_task_links import view
+from autoscholar.core.errors import AppError
 from autoscholar.llm.models import AssistantToolCallMessage, ChatMessage, ToolResultMessage
 from autoscholar.llm.openai_compatible import OpenAICompatibleProvider
 from autoscholar.orchestration.durable import DurableService
@@ -97,5 +102,82 @@ async def test_report_followup_appends_to_the_original_model_request(
             assert json.loads(current.content)["objective"] == followup_objective
         else:
             assert followup_objective in current.content
+        # A subsequent append from the original goal must use the latest report.
+        third, _ = await durable.submit(
+            payload | {"continuation_of_task_id": parent},
+            "third",
+        )
+        next_round, _ = await durable.repository.snapshot(third)
+        assert next_round.prior_task_results[0].task_id == child
+        assert next_round.report_continuation is not None
+        assert next_round.report_continuation.history == new.report_history
+        with pytest.raises(AppError) as blocked:
+            await durable.submit(payload | {"continuation_of_task_id": parent}, "in-progress")
+        assert blocked.value.code == "task_followup_in_progress"
+        store = WorkbenchRepository(service.tasks.session_factory)
+        assert not (await view(store, parent, limit=20, offset=0)).can_append
+    finally:
+        await engine.dispose()
+
+
+async def test_goal_combines_round_usage_and_keeps_last_successful_report(tmp_path: Path) -> None:
+    service, engine = await research_service(tmp_path, InterruptedScreening(interrupt=False))
+    project_id = "research-project"
+    try:
+        async with service.tasks.session_factory.begin() as session:
+            for task_id, status, answer, count, parent_id in [
+                ("goal", "succeeded", "# Original", 10, None),
+                ("early", "succeeded", "# First combined", 20, None),
+                ("combined", "succeeded", "# Latest combined", 30, None),
+                ("failed", "failed", "# Unverified draft", 40, None),
+                ("internal", "succeeded", None, 999, "goal"),
+                ("reference", "succeeded", "# Unrelated", 300, None),
+            ]:
+                session.add(
+                    AgentTaskRow(
+                        id=task_id,
+                        objective=task_id,
+                        status=status,
+                        answer=answer,
+                        mode="autonomous",
+                        parent_task_id=parent_id,
+                        project_id=project_id,
+                        metrics={"input_tokens": count, "output_tokens": count // 2},
+                    )
+                )
+                await session.flush()
+            session.add_all(
+                TaskLinkRow(task_id=task_id, source_task_id=source_id, kind=kind, position=0)
+                for task_id, source_id, kind in [
+                    ("early", "goal", "continuation"),
+                    ("combined", "early", "continuation"),
+                    ("failed", "combined", "continuation"),
+                    ("combined", "reference", "reference"),
+                ]
+            )
+
+        store = WorkbenchRepository(service.tasks.session_factory)
+        listing = await store.tasks(
+            project_id, status=None, mode=None, query=None, limit=20, offset=0
+        )
+        goal = next(item for item in listing.items if item.task_id == "goal")
+        assert goal.goal_tokens is not None
+        assert (goal.goal_tokens.input_tokens, goal.goal_tokens.output_tokens) == (100, 50)
+        overview = await store.overview("goal", limit=20, offset=0)
+        assert overview.task.goal_tokens == goal.goal_tokens
+        assert overview.task.metrics.input_tokens == 10
+        assert overview.answer == "# Latest combined" and overview.report_task_id == "combined"
+        assert await store.markdown("goal") == ("goal", "# Latest combined")
+        earlier = await store.overview("early", limit=20, offset=0)
+        assert earlier.answer == "# First combined" and earlier.task.goal_tokens is None
+        assert await store.markdown("early") == ("early", "# First combined")
+        assert (await store.overview("failed", limit=20, offset=0)).answer == "# Unverified draft"
+        links = await view(store, "goal", limit=20, offset=0)
+        assert {item.task_id for item in links.followups.items} == {"early", "combined", "failed"}
+        async with service.tasks.session_factory() as session:
+            answer = await session.scalar(
+                select(AgentTaskRow.answer).where(AgentTaskRow.id == "goal")
+            )
+            assert answer == "# Original"
     finally:
         await engine.dispose()

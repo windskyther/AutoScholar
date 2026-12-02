@@ -60,7 +60,7 @@ export function ProjectPage() {
   const project = useQuery({ queryKey: ['project', projectId], queryFn: ({ signal }) => api!.project(projectId, signal) });
   const tasks = useQuery({ queryKey: ['tasks', projectId, page, status, search],
     queryFn: ({ signal }) => api!.tasks(projectId, page, status, search, signal), enabled: project.isSuccess,
-    refetchInterval: query => query.state.data?.items.some(task => isActiveTask(task.status)) ? ACTIVE_TASK_REFRESH_MS : SNAPSHOT_REFRESH_MS });
+    refetchInterval: query => query.state.data?.items.some(task => isActiveTask(task.status) || task.goal_tokens?.active) ? ACTIVE_TASK_REFRESH_MS : SNAPSHOT_REFRESH_MS });
   const documents = useQuery({ queryKey: ['documents', projectId, 'readiness'],
     queryFn: ({ signal }) => api!.documentReadiness(projectId, signal), enabled: documentEntry && project.isSuccess,
     refetchInterval: query => query.state.data?.processing ? DOCUMENT_PROCESSING_REFRESH_MS : SNAPSHOT_REFRESH_MS });
@@ -123,15 +123,15 @@ export function ProjectPage() {
               {session?.capabilities.task_links && <div className="table-task-actions">
                 <Button type="link" size="small" onClick={() => void navigate(path, { state: { taskAction: 'reference' } })}>关联任务</Button>
                 {item.mode === 'autonomous' && <Button type="link" size="small"
-                  disabled={isActiveTask(item.status) || !canCreate || pending}
+                  disabled={isActiveTask(item.status) || item.goal_tokens?.active || !canCreate || pending}
                   onClick={() => void navigate(path, { state: { taskAction: 'append' } })}>追加任务</Button>}
               </div>}
             </>;
           } },
           { title: '模式', dataIndex: 'mode', width: 120 },
           { title: '状态', dataIndex: 'status', width: 140, render: (value: TaskStatus) => <Status value={value} /> },
-          { title: '输入 Tokens', width: 100, align: 'right', render: (_, item) => item.metrics.input_tokens?.toLocaleString('zh-CN') ?? '—' },
-          { title: '输出 Tokens', width: 100, align: 'right', render: (_, item) => item.metrics.output_tokens?.toLocaleString('zh-CN') ?? '—' },
+          { title: '输入 Tokens', width: 100, align: 'right', render: (_, item) => (item.goal_tokens?.input_tokens ?? item.metrics.input_tokens)?.toLocaleString('zh-CN') ?? '—' },
+          { title: '输出 Tokens', width: 100, align: 'right', render: (_, item) => (item.goal_tokens?.output_tokens ?? item.metrics.output_tokens)?.toLocaleString('zh-CN') ?? '—' },
           { title: '更新时间', dataIndex: 'updated_at', className: 'table-secondary', width: 210, render: dateLabel },
           { title: '操作', width: 120, render: (_, item) => <DeleteTask task={item} projectId={projectId} onDeleted={() => setPage(1)} /> },
         ]} pagination={{ current: page, pageSize: 20, total: tasks.data.total, onChange: setPage }} />}
@@ -145,7 +145,7 @@ export function ProjectPage() {
 const ResearchQuality = lazy(() => import('./research-quality'));
 const EvidenceReuse = lazy(() => import('./evidence-reuse'));
 const stageLabels: Record<string, string> = { evidence: '查找项目证据', planner: '规划任务', executor: '收集资料', quality: '资料精筛与审稿',
-  reviewer: '完成核对', replanner: '调整计划', writer: '整理输出', done: '已完成' };
+  reviewer: '完成核对', replanner: '调整计划', writer: '整理输出' };
 export function TaskPage() {
   const { projectId, taskId } = useParams();
   const { api, session } = useConnection();
@@ -159,7 +159,8 @@ export function TaskPage() {
     refetchInterval: ({ state }) => {
       if (state.error instanceof ApiError && state.error.status === 404) return false;
       const status = state.data?.execution?.status ?? state.data?.task.status;
-      return status && isActiveTask(status) ? ACTIVE_TASK_REFRESH_MS : SNAPSHOT_REFRESH_MS;
+      return state.data?.task.goal_tokens?.active || (status && isActiveTask(status))
+        ? ACTIVE_TASK_REFRESH_MS : SNAPSHOT_REFRESH_MS;
     } });
   usePageReady(!query.isPending);
   if (query.isPending) return null;
@@ -173,22 +174,22 @@ export function TaskPage() {
     <Breadcrumb items={[{ title: <Link to="/projects">项目</Link> },
       { title: <Link to={`/projects/${encodeURIComponent(projectId!)}`}>项目任务</Link> }, { title: '任务详情' }]} />
     <PageHeading title="任务详情" subtitle={data.task.objective} />
-    <Space wrap data-testid="task-status"><Status value={data.execution?.status ?? data.task.status} />
-      <Tag>{data.task.mode}</Tag></Space>
     {data.execution?.error_code === 'external_result_uncertain' && <Alert type="warning" showIcon
       title={`${failureLabel(data.execution.cause_error_code ?? data.execution.error_code)}，任务已停止`}
       description="请求可能已经到达外部服务，实际结果和用量需要核对。系统不会自动重发；请先检查已有记录，避免重复提交。" />}
-    {session?.capabilities.task_controls && <Controls key={`controls:${taskId}`} taskId={taskId!} projectId={projectId!} />}
+    {session?.capabilities.task_controls
+      ? <Controls key={`controls:${taskId}`} taskId={taskId!} projectId={projectId!} />
+      : <div data-testid="task-status"><Status value={data.execution?.status ?? data.task.status} /></div>}
     {session?.capabilities.task_links && <TaskConnections key={taskId} projectId={projectId!} task={data.task} />}
     <div className="metrics-grid">
       <Metric label="模型调用" value={usage.model_calls ?? 0} limit={limits?.model_calls} />
-      <Metric label="输入 Tokens" value={data.task.metrics.input_tokens} />
-      <Metric label="输出 Tokens" value={data.task.metrics.output_tokens} />
+      <Metric label={data.task.goal_tokens ? '累计输入 Tokens' : '输入 Tokens'} value={data.task.goal_tokens?.input_tokens ?? usage.input_tokens ?? data.task.metrics.input_tokens} />
+      <Metric label={data.task.goal_tokens ? '累计输出 Tokens' : '输出 Tokens'} value={data.task.goal_tokens?.output_tokens ?? usage.output_tokens ?? data.task.metrics.output_tokens} />
       <Metric label="检索调用" value={usage.search_queries ?? 0} limit={limits?.search_queries} />
       <Metric label="训练次数" value={usage.training_runs ?? 0} limit={limits?.training_runs} />
     </div>
     <Descriptions bordered size="small" column={{ xs: 1, sm: 2, lg: 3 }} items={[
-      { key: 'stage', label: '执行阶段', children: stageLabels[data.execution?.stage ?? ''] ?? '暂无执行信息' },
+      ...(data.execution?.stage === 'done' ? [] : [{ key: 'stage', label: '执行阶段', children: stageLabels[data.execution?.stage ?? ''] ?? '暂无执行信息' }]),
       ...(data.execution?.research_depth ? [{ key: 'depth', label: '研究深度', children: {
         quick: '快速', standard: '标准', deep: '深入',
       }[data.execution.research_depth] }] : []),
@@ -218,6 +219,10 @@ export function TaskPage() {
     ]} pagination={{ current: page, pageSize: 20, total: data.children.total, onChange: setPage }} />
     <div className="section-heading"><h2>任务输出</h2><ExportMarkdown key={`export:${taskId}`} taskId={taskId!}
       objective={data.task.objective} available={!!data.answer} /></div>
+    {data.report_task_id && <p>当前显示最新综合报告 · <Link
+      to={`/projects/${encodeURIComponent(projectId!)}/tasks/${encodeURIComponent(data.report_task_id)}`}>
+      查看该轮记录
+    </Link></p>}
     {data.answer_truncated && <Alert type="warning" title="输出超过大小上限，下方仅展示部分内容。" />}
     {data.answer ? <article className="task-report">
       <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{

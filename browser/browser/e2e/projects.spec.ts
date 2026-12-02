@@ -48,6 +48,16 @@ test('requires the project name, supports cancellation and removes only the sele
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: '删除项目', exact: true });
   await expect(dialog.getByRole('button', { name: '确认删除项目' })).toBeDisabled();
+  const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+  const confirm = dialog.getByRole('button', { name: '确认删除项目' });
+  const input = dialog.getByLabel('输入项目名称以确认删除');
+  await expect(cancel).toHaveCSS('border-top-left-radius', '999px');
+  await expect(confirm).toHaveCSS('border-top-left-radius', '999px');
+  await expect.poll(async () => {
+    const buttonBounds = await cancel.boundingBox();
+    const inputBounds = await input.boundingBox();
+    return buttonBounds!.y - inputBounds!.y - inputBounds!.height;
+  }).toBeGreaterThanOrEqual(20);
   await dialog.getByLabel('输入项目名称以确认删除').fill('错误名称');
   await expect(dialog.getByRole('button', { name: '确认删除项目' })).toBeDisabled();
   await dialog.getByRole('button', { name: '取消', exact: true }).click();

@@ -56,9 +56,10 @@ export interface Session {
     task_links?: boolean;
   };
 }
+export interface GoalTokens { input_tokens: number; output_tokens: number; active: boolean }
 export interface Task {
   task_id: string; project_id: string | null; parent_task_id: string | null;
-  objective: string; mode: string; status: TaskStatus; metrics: Record<string, number>;
+  objective: string; mode: string; status: TaskStatus; metrics: Record<string, number>; goal_tokens?: GoalTokens | null;
   error_code: string | null; created_at: string; updated_at: string;
 }
 export interface PlanStep {
@@ -77,7 +78,7 @@ export interface Overview {
     quality_sources?: number; quality_reads?: number; quality_rounds?: number; quality_accepted?: boolean;
   } | null;
   resources: { evidence: number; experiments: number; artifacts: number };
-  answer: string | null; answer_truncated: boolean; usage_scope: 'root_task_only'; monetary_cost: null;
+  answer: string | null; answer_truncated: boolean; report_task_id?: string | null; usage_scope: 'root_task_only'; monetary_cost: null;
 }
 
 export interface WorkflowEvent {

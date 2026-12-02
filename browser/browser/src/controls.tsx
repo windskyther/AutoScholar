@@ -120,8 +120,11 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
       description={uncertain ? '写入结果未确认，已锁定变更操作。请核查最新任务及审批记录后手动解锁；不会自动重发。' : '未自动重试，请刷新后重新选择操作。'}
       action={uncertain ? <Button disabled={busy} aria-busy={busy} onClick={() => void inspect()}>核查并解锁</Button> : undefined} />}
     {controls.isPending ? null : controls.isError ? <QueryError error={controls.error} retry={refresh} />
-      : !controls.data.expected ? <Alert type="info" title="此历史任务仅支持查看。" /> : <>
-        <Space wrap><Status value={controls.data.status} />
+      : !controls.data.expected ? <>
+        <div data-testid="task-status"><Status value={controls.data.status} /></div>
+        <Alert type="info" title="此历史任务仅支持查看。" />
+      </> : <>
+        <Space wrap><span data-testid="task-status"><Status value={controls.data.status} /></span>
           {(['pause', 'resume', 'cancel'] as const).map((action) => <Button key={action} danger={action === 'cancel'}
             disabled={busy || uncertain || !controls.data.actions.includes(action)}
             onClick={() => openControl(action)}>{controlLabels[action]}</Button>)}

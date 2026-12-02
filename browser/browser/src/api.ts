@@ -64,6 +64,7 @@ const messages: Record<string, string> = {
   task_has_active_operations: '任务或关联子任务尚未完全停止，请等待取消完成后再删除。',
   task_output_unavailable: '任务尚未产生可导出的输出。',
   task_reference_unavailable: '关联任务必须是同一项目中已有输出且已结束的任务，请重新选择。',
+  task_followup_in_progress: '这个研究目标还有一轮任务在进行，请等它结束后再追加。',
   task_continuation_unavailable: '上一轮任务必须已经结束，且仍在当前项目中。',
   response_too_large: '响应超过安全大小上限。',
   request_validation_error: '输入或查询参数不合法。',

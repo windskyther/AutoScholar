@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import CTE, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -26,6 +26,7 @@ from autoscholar.api.workbench_models import (
     FamilyArtifactResponse,
     FamilyEvidenceResponse,
     FamilyExperimentResponse,
+    GoalTokens,
     PlanSummary,
     ResourceCounts,
     TaskListResponse,
@@ -46,7 +47,13 @@ from autoscholar.orchestration.durable_models import (
     WorkflowJobRow,
 )
 from autoscholar.orchestration.durable_repository import utc
-from autoscholar.orchestration.task_links import task_deleted
+from autoscholar.orchestration.task_links import (
+    ENDED,
+    continuation_origin,
+    continuation_scope,
+    latest_followup_report,
+    task_deleted,
+)
 from autoscholar.rag.database_models import ProjectRow
 from autoscholar.tool_platform.operation_models import CoreToolCallRow
 
@@ -165,16 +172,24 @@ class WorkbenchRepository:
     async def markdown(self, task_id: str) -> tuple[str, str]:
         async with self.sessions() as session:
             root = await self.root(session, task_id)
-            if not root.answer:
+            latest = (
+                await latest_followup_report(
+                    session, continuation_scope(root.project_id, [task_id]), task_id
+                )
+                if await self.is_research_goal(session, root)
+                else None
+            )
+            answer = latest.answer if latest is not None else root.answer
+            if not answer:
                 raise AppError(
                     status_code=409,
                     code="task_output_unavailable",
                     message="Task output is not available",
                 )
-            return root.objective, root.answer
+            return root.objective, answer
 
     @staticmethod
-    def summary(row: AgentTaskRow) -> TaskSummary:
+    def summary(row: AgentTaskRow, goal_tokens: GoalTokens | None = None) -> TaskSummary:
         return TaskSummary.model_validate(
             {
                 "task_id": row.id,
@@ -184,6 +199,7 @@ class WorkbenchRepository:
                 "mode": row.mode,
                 "status": row.status,
                 "metrics": row.metrics,
+                "goal_tokens": goal_tokens,
                 "error_code": row.error_code,
                 "created_at": row.created_at,
                 "updated_at": row.updated_at,
@@ -346,6 +362,41 @@ class WorkbenchRepository:
             or_(AgentTaskRow.id == root.id, AgentTaskRow.parent_task_id == root.id),
         )
 
+    @staticmethod
+    async def is_research_goal(session: AsyncSession, task: AgentTaskRow) -> bool:
+        return (
+            task.project_id is None
+            or await continuation_origin(session, task.project_id, task.id) == task.id
+        )
+
+    @staticmethod
+    async def goal_tokens(session: AsyncSession, scope: CTE) -> dict[str, GoalTokens]:
+        def tokens(key: str) -> Any:
+            return func.sum(
+                func.coalesce(
+                    WorkflowJobRow.usage[key].as_integer(),
+                    AgentTaskRow.metrics[key].as_integer(),
+                    0,
+                )
+            )
+
+        rows = await session.execute(
+            select(
+                scope.c.goal_id,
+                tokens("input_tokens"),
+                tokens("output_tokens"),
+                func.max(case((AgentTaskRow.status.not_in(ENDED), 1), else_=0)),
+            )
+            .join(AgentTaskRow, AgentTaskRow.id == scope.c.task_id)
+            .outerjoin(WorkflowJobRow, WorkflowJobRow.task_id == AgentTaskRow.id)
+            .group_by(scope.c.goal_id)
+            .having(func.count() > 1)
+        )
+        return {
+            goal_id: GoalTokens(input_tokens=inputs, output_tokens=outputs, active=bool(active))
+            for goal_id, inputs, outputs, active in rows
+        }
+
     async def tasks(
         self,
         project_id: str,
@@ -393,9 +444,16 @@ class WorkbenchRepository:
                     .offset(offset)
                 )
             ).all()
+            goal_totals = (
+                await self.goal_tokens(
+                    session, continuation_scope(project_id, [r.id for r in rows])
+                )
+                if rows
+                else {}
+            )
             return TaskListResponse(
                 project_id=project_id,
-                items=[self.summary(r) for r in rows],
+                items=[self.summary(r, goal_totals.get(r.id)) for r in rows],
                 total=int(total or 0),
                 limit=limit,
                 offset=offset,
@@ -489,8 +547,15 @@ class WorkbenchRepository:
                     )
                 )
                 counts[name] = int(count or 0)
+            goal_totals: dict[str, GoalTokens] = {}
+            latest = None
+            if await self.is_research_goal(session, root):
+                scope = continuation_scope(root.project_id, [task_id])
+                goal_totals = await self.goal_tokens(session, scope)
+                latest = await latest_followup_report(session, scope, task_id)
+            answer = latest.answer if latest is not None else root.answer
             return TaskOverviewResponse(
-                task=self.summary(root),
+                task=self.summary(root, goal_totals.get(task_id)),
                 children=ChildTaskPage(
                     items=[self.summary(r) for r in children],
                     total=int(total or 0),
@@ -504,8 +569,9 @@ class WorkbenchRepository:
                 else None,
                 execution=execution,
                 resources=ResourceCounts(**counts),
-                answer=root.answer[:262144] if root.answer is not None else None,
-                answer_truncated=len(root.answer or "") > 262144,
+                answer=answer[:262144] if answer is not None else None,
+                answer_truncated=len(answer or "") > 262144,
+                report_task_id=latest.id if latest is not None else None,
             )
 
     async def resources(

@@ -1,10 +1,11 @@
 """Explicit task links and bounded copies of results included in a submission."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import SQLColumnExpression, func, select
+from sqlalchemy import CTE, SQLColumnExpression, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from autoscholar.agent.database_models import AgentTaskRow, TaskLinkRow
@@ -30,6 +31,93 @@ def task_deleted(task_id: str | SQLColumnExpression[str]) -> ColumnElement[bool]
         .where(WorkflowEventRow.task_id == task_id, WorkflowEventRow.kind == "task_deleted")
         .exists()
     )
+
+
+def continuation_scope(project_id: str | None, task_ids: list[str]) -> CTE:
+    """Visible continuation descendants, including the selected tasks."""
+    scope = (
+        select(AgentTaskRow.id.label("goal_id"), AgentTaskRow.id.label("task_id"))
+        .where(AgentTaskRow.project_id == project_id, AgentTaskRow.id.in_(task_ids))
+        .cte(recursive=True)
+    )
+    child = aliased(AgentTaskRow)
+    return scope.union(
+        select(scope.c.goal_id, child.id)
+        .select_from(scope)
+        .join(TaskLinkRow, TaskLinkRow.source_task_id == scope.c.task_id)
+        .join(child, child.id == TaskLinkRow.task_id)
+        .where(
+            TaskLinkRow.kind == "continuation",
+            child.project_id == project_id,
+            child.parent_task_id.is_(None),
+            ~task_deleted(child.id),
+        )
+    )
+
+
+async def continuation_origin(session: AsyncSession, project_id: str, task_id: str) -> str:
+    ancestors = (
+        select(AgentTaskRow.id.label("task_id"))
+        .where(AgentTaskRow.id == task_id, AgentTaskRow.project_id == project_id)
+        .cte(recursive=True)
+    )
+    parent = aliased(AgentTaskRow)
+    ancestors = ancestors.union(
+        select(parent.id)
+        .select_from(ancestors)
+        .join(TaskLinkRow, TaskLinkRow.task_id == ancestors.c.task_id)
+        .join(parent, parent.id == TaskLinkRow.source_task_id)
+        .where(
+            TaskLinkRow.kind == "continuation",
+            parent.project_id == project_id,
+            parent.parent_task_id.is_(None),
+            ~task_deleted(parent.id),
+        )
+    )
+    parent_in_scope = ancestors.alias()
+    origin = await session.scalar(
+        select(ancestors.c.task_id).where(
+            ~select(TaskLinkRow.task_id)
+            .join(parent_in_scope, parent_in_scope.c.task_id == TaskLinkRow.source_task_id)
+            .where(
+                TaskLinkRow.kind == "continuation",
+                TaskLinkRow.task_id == ancestors.c.task_id,
+            )
+            .correlate(ancestors)
+            .exists()
+        )
+    )
+    return str(origin) if origin is not None else task_id
+
+
+async def latest_followup_report(
+    session: AsyncSession, scope: CTE, task_id: str
+) -> AgentTaskRow | None:
+    next_round = aliased(AgentTaskRow)
+    statement = (
+        select(AgentTaskRow)
+        .join(scope, AgentTaskRow.id == scope.c.task_id)
+        .where(
+            AgentTaskRow.id != task_id,
+            AgentTaskRow.status == "succeeded",
+            func.trim(AgentTaskRow.answer) != "",
+            ~select(TaskLinkRow.task_id)
+            .join(next_round, next_round.id == TaskLinkRow.task_id)
+            .where(
+                TaskLinkRow.source_task_id == AgentTaskRow.id,
+                TaskLinkRow.kind == "continuation",
+                next_round.status == "succeeded",
+                next_round.project_id == AgentTaskRow.project_id,
+                next_round.parent_task_id.is_(None),
+                func.trim(next_round.answer) != "",
+                ~task_deleted(next_round.id),
+            )
+            .exists(),
+        )
+        .order_by(AgentTaskRow.created_at.desc(), AgentTaskRow.id.desc())
+        .limit(1)
+    )
+    return cast(AgentTaskRow | None, await session.scalar(statement))
 
 
 def reference_eligible() -> ColumnElement[bool]:

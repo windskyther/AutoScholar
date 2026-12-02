@@ -95,7 +95,9 @@ export function isProject(value: unknown): value is Project {
 export function isTask(value: unknown): value is Task {
   return record(value) && string(value.task_id) && nullableString(value.project_id) && nullableString(value.parent_task_id)
     && string(value.objective) && string(value.mode) && string(value.status) && statuses.has(value.status)
-    && numbers(value.metrics) && nullableString(value.error_code) && string(value.created_at) && string(value.updated_at);
+    && numbers(value.metrics)
+    && (value.goal_tokens == null || record(value.goal_tokens) && integer(value.goal_tokens.input_tokens)
+      && integer(value.goal_tokens.output_tokens) && typeof value.goal_tokens.active === 'boolean') && nullableString(value.error_code) && string(value.created_at) && string(value.updated_at);
 }
 export function isPage<T>(value: unknown, item: (value: unknown) => value is T): value is Page<T> {
   return record(value) && Array.isArray(value.items) && integer(value.limit) && value.limit > 0
@@ -105,7 +107,7 @@ export function isPage<T>(value: unknown, item: (value: unknown) => value is T):
 export function isOverview(value: unknown): value is Overview {
   if (!record(value) || !isTask(value.task) || !isPage(value.children, isTask)
     || !nullableString(value.answer) || typeof value.answer_truncated !== 'boolean'
-    || value.usage_scope !== 'root_task_only' || value.monetary_cost !== null || !record(value.resources)) return false;
+    || (value.report_task_id != null && !string(value.report_task_id)) || value.usage_scope !== 'root_task_only' || value.monetary_cost !== null || !record(value.resources)) return false;
   const resources = value.resources;
   if (!['evidence', 'experiments', 'artifacts'].every((key) => integer(resources[key]))) return false;
   if (value.current_plan !== null) {

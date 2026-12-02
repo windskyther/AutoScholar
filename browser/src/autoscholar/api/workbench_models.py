@@ -15,6 +15,12 @@ from autoscholar.orchestration.durable_repository import ExpectedWorkflowState, 
 from autoscholar.orchestration.models import TaskPlan
 
 
+class GoalTokens(BaseModel):
+    input_tokens: int
+    output_tokens: int
+    active: bool
+
+
 class TaskSummary(BaseModel):
     task_id: str
     project_id: str | None
@@ -23,6 +29,7 @@ class TaskSummary(BaseModel):
     mode: ResolvedAgentMode
     status: TaskStatus
     metrics: AgentMetricsResponse
+    goal_tokens: GoalTokens | None = None
     error_code: str | None
     created_at: datetime
     updated_at: datetime
@@ -83,6 +90,7 @@ class TaskOverviewResponse(BaseModel):
     resources: ResourceCounts
     answer: str | None
     answer_truncated: bool
+    report_task_id: str | None = None
     # A single shared budget belongs to the root; never sum parent and child usage.
     usage_scope: str = "root_task_only"
     monetary_cost: None = None

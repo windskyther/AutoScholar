@@ -88,7 +88,10 @@ export default function TaskDialog({ project, initialKind, continuation, open, c
       const result = await api.submitTask(draft.current.payload, draft.current.key);
       if (!api.connected) return;
       void cache.invalidateQueries({ queryKey: ['tasks', project.id] });
-      if (continuation) void cache.invalidateQueries({ queryKey: ['task-links', continuation.previous.task_id] });
+      if (continuation) {
+        void cache.invalidateQueries({ queryKey: ['task-links'] });
+        void cache.invalidateQueries({ queryKey: ['overview', project.id] });
+      }
       complete(); navigate(`/projects/${encodeURIComponent(project.id)}/tasks/${encodeURIComponent(result.task_id)}`);
     } catch (failure) {
       setError(failure);

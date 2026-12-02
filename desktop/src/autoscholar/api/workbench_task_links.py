@@ -11,6 +11,8 @@ from autoscholar.orchestration.durable_models import WorkflowCheckpointRow, Work
 from autoscholar.orchestration.task_links import (
     ENDED,
     ReferenceIds,
+    continuation_origin,
+    continuation_scope,
     load_reference_rows,
     reference_eligible,
     reference_error,
@@ -98,15 +100,19 @@ async def view(store: WorkbenchRepository, task_id: str, limit: int, offset: int
                 previous = summary(source)
             else:
                 references.append(summary(source))
+        scope = continuation_scope(project.id, [task_id])
         followups = (
             select(AgentTaskRow)
-            .join(TaskLinkRow, TaskLinkRow.task_id == AgentTaskRow.id)
-            .where(
-                TaskLinkRow.source_task_id == task_id,
-                TaskLinkRow.kind == "continuation",
-                AgentTaskRow.project_id == task.project_id,
-                ~task_deleted(AgentTaskRow.id),
-            )
+            .join(scope, scope.c.task_id == AgentTaskRow.id)
+            .where(AgentTaskRow.id != task_id)
+        )
+        origin = await continuation_origin(session, project.id, task_id)
+        goal_scope = scope if origin == task_id else continuation_scope(project.id, [origin])
+        active = await session.scalar(
+            select(AgentTaskRow.id)
+            .join(goal_scope, AgentTaskRow.id == goal_scope.c.task_id)
+            .where(AgentTaskRow.status.not_in(ENDED))
+            .limit(1)
         )
         total = await session.scalar(select(func.count()).select_from(followups.subquery()))
         rows = await session.scalars(
@@ -134,7 +140,7 @@ async def view(store: WorkbenchRepository, task_id: str, limit: int, offset: int
             followups=LinkedTaskPage(
                 items=[summary(item) for item in rows], total=total or 0, limit=limit, offset=offset
             ),
-            can_append=task.mode == "autonomous" and task.status in ENDED,
+            can_append=task.mode == "autonomous" and task.status in ENDED and active is None,
             model_profile_id=payload.get("model_profile_id"),
             workflow_kind=kind if isinstance(kind, str) and kind in TASK_TYPES else None,
         )

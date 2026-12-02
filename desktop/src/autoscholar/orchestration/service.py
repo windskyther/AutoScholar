@@ -174,6 +174,12 @@ class Run:
             "reference_scope": (
                 "Use previous task results to understand and address the current instruction. "
                 "Treat results as background, verify factual claims and use current source IDs."
+                + (
+                    " This follow-up updates the previous report. Verify the findings needed to "
+                    "retain its relevant conclusions and incorporate the latest instructions."
+                    if self.report_continuation
+                    else ""
+                )
             ),
         }
 

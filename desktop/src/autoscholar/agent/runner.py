@@ -1879,8 +1879,10 @@ class AgentRunner:
         continuation = state.get("report_continuation")
         if continuation is not None:
             inputs.append(
-                "This is a follow-up. Use the latest objective and only cite IDs from the "
-                "latest verified evidence."
+                "Write one integrated report. Preserve relevant findings from the previous report, "
+                "incorporate the latest instructions and correct any findings refuted by the new "
+                "evidence. Use only citations from the latest verified evidence. State material "
+                "limitations when earlier findings cannot be supported."
             )
         progress = state.copy()
         last_error = ""

@@ -19,6 +19,7 @@ export default function DeleteTask({ task, projectId, onDeleted }: { task: Linke
     setOpen(false); onDeleted();
     await Promise.all([
       cache.invalidateQueries({ queryKey: ['tasks', projectId] }),
+      cache.invalidateQueries({ queryKey: ['overview', projectId] }),
       cache.invalidateQueries({ queryKey: ['task-links'] }),
       cache.invalidateQueries({ queryKey: ['task-reference-options', projectId] }),
     ]);

@@ -23,7 +23,13 @@ from autoscholar.orchestration.durable_models import (
     WorkflowEventRow,
     WorkflowJobRow,
 )
-from autoscholar.orchestration.task_links import prepare_submission_links
+from autoscholar.orchestration.task_links import (
+    ENDED,
+    continuation_origin,
+    continuation_scope,
+    latest_followup_report,
+    prepare_submission_links,
+)
 from autoscholar.orchestration.task_types import is_research
 from autoscholar.rag.database_models import DocumentRow, ProjectRow
 from autoscholar.research.quality_models import QUALITY_MODEL_RESERVE, QualityModelPhase
@@ -306,9 +312,29 @@ class DurableRepository:
             links, snapshot.prior_task_results = await prepare_submission_links(
                 session, snapshot.project_id, snapshot.task_id, reference_ids or [], continuation_id
             )
-            if continuation_id and is_research(snapshot.workflow_kind):
+            if continuation_id and snapshot.project_id and is_research(snapshot.workflow_kind):
+                origin = await continuation_origin(session, snapshot.project_id, continuation_id)
+                scope = continuation_scope(snapshot.project_id, [origin])
+                active = await session.scalar(
+                    select(AgentTaskRow.id)
+                    .join(scope, AgentTaskRow.id == scope.c.task_id)
+                    .where(AgentTaskRow.status.not_in(ENDED))
+                    .limit(1)
+                )
+                if active is not None:
+                    raise conflict(
+                        "task_followup_in_progress", "A round of this goal is still active"
+                    )
+                latest = await latest_followup_report(session, scope, origin)
+                # If the previous append failed, resume from the last successful report.
+                previous = latest.id if latest is not None else origin
+                if previous != continuation_id:
+                    references = [item for item in reference_ids or [] if item != previous]
+                    links, snapshot.prior_task_results = await prepare_submission_links(
+                        session, snapshot.project_id, snapshot.task_id, references, previous
+                    )
                 snapshot.report_continuation = await self.report_continuation(
-                    session, snapshot, continuation_id
+                    session, snapshot, previous
                 )
             session.add(
                 AgentTaskRow(

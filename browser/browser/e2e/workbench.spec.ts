@@ -241,3 +241,33 @@ test('an interrupted follow-up requires explicit authorization to retry its mode
   await expect(page.getByText('已授权重试，原任务已重新排队。')).toBeVisible();
   expect(submissions).toBe(1);
 });
+
+test('a research goal shows one status, cumulative tokens and the latest report', async ({ page }) => {
+  await mockAPI(page);
+  await page.route('**/api/workbench/session', route => route.fulfill({
+    json: { ...session, capabilities: { ...session.capabilities, task_controls: true } },
+  }));
+  await page.route('**/api/workbench/tasks/task-a/controls', route => route.fulfill({
+    json: { task_id: 'task-a', status: 'succeeded', actions: [],
+      expected: { status: 'succeeded', checkpoint_sequence: 7, event_sequence: 10 } },
+  }));
+  await page.route('**/api/workbench/tasks/task-a/approvals?*', route => route.fulfill({
+    json: { task_id: 'task-a', items: [], total: 0, limit: 20, offset: 0 },
+  }));
+  await page.route('**/api/workbench/tasks/task-a/overview?*', route => route.fulfill({ json: {
+    ...overview,
+    task: { ...task, status: 'succeeded', goal_tokens: { input_tokens: 123, output_tokens: 45, active: false } },
+    execution: { status: 'succeeded', stage: 'done', plan_version: 1, checkpoint_sequence: 7,
+      budget_used: { input_tokens: 9, output_tokens: 3 }, budget_limits: {}, active_seconds: 6,
+      pending_call_count: 0, error_code: null },
+    answer: '## 综合研究报告', report_task_id: 'followup-a',
+  } }));
+  await page.goto('/projects/project-a/tasks/task-a');
+  await expect(page.getByTestId('task-status').getByText('已完成', { exact: true })).toBeVisible();
+  await expect(page.getByText('已完成', { exact: true })).toHaveCount(1);
+  await expect(page.getByText('autonomous', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.metric').filter({ hasText: '累计输入 Tokens' }).locator('strong')).toHaveText('123');
+  await expect(page.locator('.metric').filter({ hasText: '累计输出 Tokens' }).locator('strong')).toHaveText('45');
+  await expect(page.getByRole('heading', { name: '综合研究报告' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '查看该轮记录' })).toHaveAttribute('href', '/projects/project-a/tasks/followup-a');
+});

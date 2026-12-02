@@ -413,6 +413,12 @@ class ResearchQuality:
         messages: list[ConversationMessage]
         history = None
         if phase in {"write", "revise"}:
+            if run.report_continuation:
+                inputs[-1] += (
+                    "\nWrite the complete integrated report. Preserve relevant findings from the "
+                    "previous report, incorporate the new instructions and correct any findings "
+                    "refuted by new evidence. State material evidence gaps explicitly."
+                )
             if run.report_continuation or run.report_history:
                 inputs[-1] += (
                     "\nUse the latest objective and only use source IDs "
