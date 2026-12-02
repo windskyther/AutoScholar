@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,6 +15,7 @@ from autoscholar.core.budget import BudgetLimits
 from autoscholar.core.errors import AppError
 from autoscholar.evidence.store import enqueue_publication, exclude_unfinished_reuse, finish_reuse
 from autoscholar.llm.profiles import ModelProfileRow
+from autoscholar.llm.report_conversation import MAX_REPORT_CHARS, ReportContinuation, ReportHistory
 from autoscholar.orchestration.checkpoints import Snapshot, digest
 from autoscholar.orchestration.durable_models import (
     WorkflowApprovalRow,
@@ -304,6 +306,10 @@ class DurableRepository:
             links, snapshot.prior_task_results = await prepare_submission_links(
                 session, snapshot.project_id, snapshot.task_id, reference_ids or [], continuation_id
             )
+            if continuation_id and is_research(snapshot.workflow_kind):
+                snapshot.report_continuation = await self.report_continuation(
+                    session, snapshot, continuation_id
+                )
             session.add(
                 AgentTaskRow(
                     id=snapshot.task_id,
@@ -348,6 +354,36 @@ class DurableRepository:
                     ) from exc
                 return existing.task_id, False
         return snapshot.task_id, True
+
+    async def report_continuation(
+        self, session: AsyncSession, target: Snapshot, continuation_id: str
+    ) -> ReportContinuation | None:
+        # The link has already been validated against a visible root in this project.
+        source = await session.get(AgentTaskRow, continuation_id)
+        if source is None or not (source.answer or "").strip():
+            return None
+        assert source.answer is not None
+        history: ReportHistory | None = None
+        job = await session.get(WorkflowJobRow, continuation_id)
+        if job is not None and job.status == "succeeded":
+            try:
+                previous = await self.load_checkpoint(session, job)
+            except (AppError, ValidationError):
+                previous = None
+            if (
+                previous is not None
+                and previous.workflow_kind == target.workflow_kind
+                and previous.model_profile_id == target.model_profile_id
+                and previous.model_name == target.model_name
+                and previous.document_ids == target.document_ids
+                and previous.research_sources == target.research_sources
+            ):
+                history = previous.report_history
+        answer = source.answer
+        if len(answer) > MAX_REPORT_CHARS:
+            keep = MAX_REPORT_CHARS // 2 - 10
+            answer = answer[:keep] + "\n[...omitted...]\n" + answer[-keep:]
+        return ReportContinuation(objective=source.objective[:1000], answer=answer, history=history)
 
     async def snapshot(self, task_id: str) -> tuple[Snapshot, WorkflowJobRow]:
         async with self.sessions() as session:

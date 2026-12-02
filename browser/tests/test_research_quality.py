@@ -53,7 +53,7 @@ class QualityProvider(ScriptedProvider):
         self.calls.append({"messages": messages, "tools": tools})
         if self.interrupt:
             raise httpx.ReadTimeout("fixture interruption")
-        materials = json.loads(messages[1].content)["materials"]
+        materials = json.loads(messages[-2].content)["materials"]
         command = messages[-1].content
         result: dict[str, Any] = dict(assessments=[], sections=[], issues=[], decision="continue")
         if command.startswith(("STAGE screen", "STAGE refine")):

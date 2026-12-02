@@ -17,7 +17,8 @@ from autoscholar.core.budget import BudgetExceeded, consume, current_budget
 from autoscholar.evidence.models import current_evidence
 from autoscholar.llm.base import LLMProvider
 from autoscholar.llm.errors import LLMResponseError
-from autoscholar.llm.models import ChatMessage, ToolDefinition
+from autoscholar.llm.models import ChatMessage, ConversationMessage, ToolDefinition
+from autoscholar.llm.report_conversation import report_request
 from autoscholar.llm.stages import llm_stage
 from autoscholar.orchestration.task_types import task_guidance
 from autoscholar.rag.database_models import DocumentChunkRow, DocumentRow
@@ -408,17 +409,26 @@ class ResearchQuality:
             < QUALITY_MODEL_RESERVE[phase]
         ):
             raise BudgetExceeded("model_calls_reserved_for_review")
+        inputs = [state.bundle, command + state.correction]
+        messages: list[ConversationMessage]
+        history = None
+        if phase in {"write", "revise"}:
+            if run.report_continuation or run.report_history:
+                inputs[-1] += (
+                    "\nUse the latest objective and only use source IDs "
+                    "and exact quotes from the latest evidence bundle for the new report."
+                )
+            history, messages = report_request(
+                POLICY, inputs, TOOL, run.report_continuation, history=run.report_history
+            )
+        else:
+            messages = [
+                ChatMessage(role="system", content=POLICY),
+                *(ChatMessage(role="user", content=text) for text in inputs),
+            ]
         try:
             with llm_stage(stage):
-                result = await self.provider.generate(
-                    [
-                        ChatMessage(role="system", content=POLICY),
-                        ChatMessage(role="user", content=state.bundle),
-                        ChatMessage(role="user", content=command + state.correction),
-                    ],
-                    tools=[TOOL],
-                    tool_choice="auto",
-                )
+                result = await self.provider.generate(messages, tools=[TOOL], tool_choice="auto")
             if len(result.tool_calls) != 1 or result.tool_calls[0].name != TOOL.name:
                 raise ValueError("Exactly one native submit_research_quality call is required")
             response = QualityResponse.model_validate(result.tool_calls[0].arguments)
@@ -435,6 +445,8 @@ class ResearchQuality:
             )
         else:
             state.correction = ""
+            if history is not None:
+                run.report_history = history.record(inputs, result)
             return response
 
         if state.correction:

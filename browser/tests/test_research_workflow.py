@@ -164,6 +164,13 @@ async def test_followup_context_reaches_research_model_calls(tmp_path: Path) -> 
             for message in call["messages"]
             if isinstance(getattr(message, "content", None), str)
         )
+        # A legacy source seeds a user/assistant exchange with the saved report.
+        report = next(
+            entry["messages"]
+            for entry in provider.calls
+            if entry.get("tools") and entry["tools"][0].name == "submit_research_report"
+        )
+        assert report[2].role == "assistant" and report[2].content == "Previous report excerpt"
     finally:
         await engine.dispose()
 

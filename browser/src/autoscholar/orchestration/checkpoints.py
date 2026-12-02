@@ -12,6 +12,7 @@ from autoscholar.agent.records import ResearchSource
 from autoscholar.core.budget import Budget, BudgetLimits
 from autoscholar.evidence.models import EvidenceContext
 from autoscholar.experiment.models import ExperimentSpecification
+from autoscholar.llm.report_conversation import ReportContinuation, ReportHistory
 from autoscholar.orchestration.models import ReviewResult, TaskPlan, WorkflowKind
 from autoscholar.orchestration.service import Run
 from autoscholar.orchestration.task_links import PriorTaskResult
@@ -69,6 +70,9 @@ class Snapshot(BaseModel):
     evidence_context: EvidenceContext = Field(default_factory=EvidenceContext)
     prior_task_results: list[PriorTaskResult] = Field(default_factory=list, max_length=6)
 
+    report_continuation: ReportContinuation | None = None
+    report_history: ReportHistory | None = None
+
     def restore(self, usage: dict[str, int], active_seconds: float) -> Run:
         names = (
             "task_id",
@@ -94,6 +98,8 @@ class Snapshot(BaseModel):
             "reuse_project_evidence",
             "evidence_context",
             "prior_task_results",
+            "report_continuation",
+            "report_history",
         )
         return Run(
             **{name: getattr(self, name) for name in names},
@@ -115,6 +121,7 @@ class Snapshot(BaseModel):
             "memory_context",
             "quality",
             "evidence_context",
+            "report_history",
         ):
             values[name] = getattr(run, name)
         values["stage"] = stage

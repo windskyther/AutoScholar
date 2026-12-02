@@ -24,9 +24,11 @@ from tests.test_research_workflow import OBJECTIVE, research_script, research_se
 
 
 class InterruptedScreening(ScriptedProvider):
-    def __init__(self) -> None:
+    def __init__(self, *, interrupt: bool = True) -> None:
         super().__init__(research_script())
+        self.interrupt = interrupt
         self.commands: list[str] = []
+        self.quality_requests: list[list[ConversationMessage]] = []
 
     async def generate(
         self,
@@ -40,12 +42,13 @@ class InterruptedScreening(ScriptedProvider):
         command = messages[-1].content
         assert isinstance(command, str)
         self.commands.append(command)
+        self.quality_requests.append(messages)
         result: dict[str, Any] = dict(assessments=[], sections=[], issues=[], decision="continue")
-        if len(self.commands) == 1:
+        if self.interrupt and len(self.commands) == 1:
             return call("submit_research_quality", result)
-        if len(self.commands) == 2:
+        if self.interrupt and len(self.commands) == 2:
             raise httpx.ReadTimeout("fixture: result unknown")
-        bundle = messages[1].content
+        bundle = messages[-2].content
         assert isinstance(bundle, str)
         materials = json.loads(bundle)["materials"]
         if command.startswith(("STAGE screen", "STAGE refine")):

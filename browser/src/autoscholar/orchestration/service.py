@@ -37,6 +37,7 @@ from autoscholar.experiment.models import ExperimentSpecification, RawExperiment
 from autoscholar.experiment.service import ExperimentService
 from autoscholar.llm import ChatMessage, ConversationMessage, LLMProvider, ToolDefinition
 from autoscholar.llm.errors import LLMResponseError
+from autoscholar.llm.report_conversation import ReportContinuation, ReportHistory
 from autoscholar.orchestration.contracts import review_plan, stage_contract, stage_contracts
 from autoscholar.orchestration.models import (
     ExperimentRetry,
@@ -159,6 +160,9 @@ class Run:
     reuse_project_evidence: bool = False
     evidence_context: EvidenceContext = field(default_factory=EvidenceContext)
     prior_task_results: list[PriorTaskResult] = field(default_factory=list)
+
+    report_continuation: ReportContinuation | None = None
+    report_history: ReportHistory | None = None
 
     def task_reference_payload(self) -> dict[str, Any]:
         if not self.prior_task_results:
@@ -671,6 +675,15 @@ class AutonomousService:
                 run.task_reference_payload(), ensure_ascii=False
             )
         if step.type in {"research", "knowledge"}:
+            report_continuation = (
+                run.report_continuation
+                if (
+                    step.type == "research"
+                    and run.research_depth == "quick"
+                    and run.report_history is None
+                )
+                else None
+            )
             result = await self.runner.run(
                 objective,
                 task_id=child_id,
@@ -679,7 +692,14 @@ class AutonomousService:
                 document_ids=run.document_ids,
                 retrieval_mode=run.retrieval_mode,
                 research_sources=run.research_sources,
+                report_continuation=report_continuation,
             )
+            if (
+                run.research_depth == "quick"
+                and result.task.status == "succeeded"
+                and run.report_history is None
+            ):
+                run.report_history = result.report_history
             return {
                 "status": result.task.status,
                 "answer": result.task.answer,
@@ -1037,8 +1057,10 @@ class AutonomousService:
     async def _replanner(self, state: FlowState) -> FlowState:
         run = state["run"]
         assert run.plan is not None and run.review is not None
-        if is_research(run.workflow_kind) and run.research_depth != "quick":
-            run.quality = QualityState()
+        if is_research(run.workflow_kind):
+            run.report_history = None
+            if run.research_depth != "quick":
+                run.quality = QualityState()
         self._check_retained_sources(run)
         await self._check_repeated_collection_failure(run)
         retry_steps = await self._experiment_retry_steps(run)
