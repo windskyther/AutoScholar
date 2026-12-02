@@ -96,7 +96,18 @@ export type StreamMessage =
 export type ControlAction = 'pause' | 'resume' | 'cancel';
 export type ApprovalAction = 'approve' | 'reject' | 'modify';
 export interface ExpectedState { status: TaskStatus; checkpoint_sequence: number; event_sequence: number }
-export interface ControlState { task_id: string; status: TaskStatus; expected: ExpectedState | null; actions: ControlAction[] }
+export interface QualityRecovery {
+  phase: 'screen' | 'refine' | 'write' | 'revise' | 'check';
+  call_id: string;
+  checkpoint_sequence: number;
+  completed_steps: number;
+  has_draft: boolean;
+  remaining_model_calls: number;
+  remaining_tokens: number;
+  remaining_seconds: number;
+  can_retry: boolean;
+}
+export interface ControlState { task_id: string; status: TaskStatus; expected: ExpectedState | null; actions: ControlAction[]; recovery?: QualityRecovery | null }
 export interface ControlReceipt { task_id: string; status: TaskStatus }
 export interface ExperimentSpecification {
   schema_version: 1; name: string; dataset: 'mnist'; models: ['mlp', 'cnn']; seed: number;

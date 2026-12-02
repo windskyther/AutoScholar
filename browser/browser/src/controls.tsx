@@ -6,13 +6,18 @@ import { ApiError, errorMessage, isWriteUncertain } from './api';
 import { useConnection } from './connection';
 import { dateLabel, QueryError, Status } from './components';
 import { isActiveTask } from './snapshot-refresh';
-import type { Approval, ApprovalAction, ControlAction, ExpectedState, ExperimentSpecification } from './types';
+import type { Approval, ApprovalAction, ControlAction, ExpectedState, ExperimentSpecification, QualityRecovery } from './types';
 
 const controlLabels: Record<ControlAction, string> = { pause: '暂停任务', resume: '恢复任务', cancel: '取消任务' };
+const qualityPhases: Record<QualityRecovery['phase'], string> = {
+  screen: '资料初筛', refine: '资料复筛', write: '综合写作', revise: '修订草稿', check: '结论审稿',
+};
 const decisionLabels: Record<ApprovalAction, string> = { approve: '批准', reject: '拒绝', modify: '修改参数' };
 const approvalLabels = { pending: '待审批', approved: '已批准，未消费', rejected: '已拒绝', expired: '已过期', superseded: '已被新参数取代', consumed: '已消费' };
 type Dialog = { expected: ExpectedState } & (
-  { kind: 'control'; action: ControlAction } | { kind: 'approval'; action: ApprovalAction | 'view'; approval: Approval }
+  { kind: 'control'; action: ControlAction }
+  | { kind: 'recovery'; action: 'retry'; recovery: QualityRecovery }
+  | { kind: 'approval'; action: ApprovalAction | 'view'; approval: Approval }
 );
 type Values = ExperimentSpecification & { reason: string };
 
@@ -35,6 +40,7 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
   const uncertain = isWriteUncertain(error);
   const stale = dialog && (controls.isError || !controls.data?.expected
     || JSON.stringify(dialog.expected) !== JSON.stringify(controls.data.expected)
+    || (dialog.kind === 'recovery' && controls.data.recovery?.call_id !== dialog.recovery.call_id)
     || (dialog.kind === 'approval' && dialog.action === 'approve' && Date.parse(dialog.approval.expires_at) <= Date.now()));
   function refresh() {
     void cache.invalidateQueries({ queryKey: ['controls', taskId] });
@@ -46,6 +52,12 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
     if (inFlight.current || uncertain || !controls.data?.expected || !controls.data.actions.includes(action)) return;
     form.resetFields(); setError(null); setNotice('');
     setDialog({ kind: 'control', action, expected: { ...controls.data.expected } });
+  }
+  function openRecovery() {
+    const state = controls.data;
+    if (inFlight.current || uncertain || !state?.expected || !state.recovery?.can_retry) return;
+    form.resetFields(); setError(null); setNotice('');
+    setDialog({ kind: 'recovery', action: 'retry', recovery: state.recovery, expected: { ...state.expected } });
   }
   function openApproval(approval: Approval, action: ApprovalAction | 'view') {
     if (inFlight.current || uncertain || !controls.data?.expected || (action !== 'view' && !approval.actions.includes(action))) return;
@@ -59,7 +71,8 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
     const pending = dialog;
     inFlight.current = true; setBusy(true); setError(null);
     try {
-      if (pending.kind === 'control') await api.controlTask(taskId, pending.action, pending.expected);
+      if (pending.kind === 'recovery') await api.retryQualityCall(taskId, pending.recovery.call_id, pending.expected);
+      else if (pending.kind === 'control') await api.controlTask(taskId, pending.action, pending.expected);
       else {
         if (pending.action === 'view') return;
         const original = pending.approval.specification;
@@ -78,7 +91,8 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
         ? pending.action === 'reject' ? '审批已拒绝，任务仍等待处理；可修改参数或取消任务。'
           : pending.action === 'modify' ? '已创建新计划版本并暂停。单独恢复后会重新验证代码和审批，既有预算用量不会清零。'
             : '审批已批准，任务保持暂停；需单独恢复，批准本身不会开始训练。'
-        : pending.action === 'resume' ? '恢复请求已保存，任务可能继续产生 API 费用，请留意执行状态。'
+        : pending.kind === 'recovery' ? '已授权重试，原任务已重新排队。'
+          : pending.action === 'resume' ? '恢复请求已保存，任务可能继续产生 API 费用，请留意执行状态。'
           : pending.action === 'pause' ? '暂停请求已保存。正在执行的单元可能先收尾，不代表立即停止或免除已产生费用。'
             : '取消请求已保存。正在执行的单元可能先收尾，已产生费用不能撤销。');
       setDialog(null); refresh();
@@ -112,8 +126,17 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
             disabled={busy || uncertain || !controls.data.actions.includes(action)}
             onClick={() => openControl(action)}>{controlLabels[action]}</Button>)}
         </Space>
-        {controls.data.status === 'recovery_required' && <Alert className="snapshot-note" type="warning" showIcon
-          title="此任务有执行结果待核对，暂时无法继续。" description="请核对结果，或取消任务。" />}
+        {controls.data.status === 'recovery_required' && (controls.data.recovery
+          ? <Alert className="snapshot-note" type="warning" showIcon
+              title={`模型调用结果待核对 · ${qualityPhases[controls.data.recovery.phase]}`}
+              description={controls.data.recovery.can_retry
+                ? '系统没有收到可用的模型结果。你可以核对供应商记录，再决定是否重试。'
+                : '剩余预算不足以重试当前步骤。可查看已有执行记录或取消任务。'}
+              action={controls.data.recovery.can_retry
+                ? <Button disabled={busy || uncertain} onClick={openRecovery}>处理待核验调用</Button>
+                : undefined} />
+          : <Alert className="snapshot-note" type="warning" showIcon
+              title="此任务有执行结果待核对，暂时无法继续。" description="请核对结果，或取消任务。" />)}
         {approvals.isPending ? null : approvals.isError ? <QueryError error={approvals.error} retry={() => void approvals.refetch()} />
           : <Table<Approval> className="approval-table" rowKey="id" dataSource={approvals.data.items} scroll={{ x: 800 }} size="small"
             locale={{ emptyText: <Empty description="暂无人工审批记录。" /> }} columns={[
@@ -127,13 +150,22 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
               </Space> },
             ]} pagination={{ current: page, pageSize: 20, total: approvals.data.total, showSizeChanger: false, onChange: setPage }} />}
       </>}
-    <Modal open={!!dialog} title={dialog?.kind === 'control' ? `确认${controlLabels[dialog.action]}？` : '审阅实验审批'}
+    <Modal open={!!dialog} title={dialog?.kind === 'control' ? `确认${controlLabels[dialog.action]}？` : dialog?.kind === 'recovery' ? '处理待核验调用' : '审阅实验审批'}
       width={720} footer={null} mask={{ closable: false }} closable={!busy} keyboard={!busy}
       styles={{ body: { maxHeight: '70dvh', overflowY: 'auto' } }}
       onCancel={() => { if (!busy) { setDialog(null); setError(null); } }}>
       {dialog && <>
         {stale && <Alert type="warning" title="状态或有效期已变化，请关闭窗口并刷新后重新审阅。" />}
-        {dialog.kind === 'control' ? <Alert type={dialog.action === 'resume' ? 'warning' : 'info'} showIcon
+        {dialog.kind === 'recovery' ? <>
+          <Alert type="warning" showIcon title="重新调用模型可能重复计费"
+            description="确认后将从保存的检查点重跑当前质量检查步骤，并在通过后继续任务。现有任务、已有结果和已记录的用量会保留。" />
+          <Descriptions size="small" bordered column={{ xs: 1, sm: 2 }} items={[
+            { key: 'phase', label: '重跑步骤', children: qualityPhases[dialog.recovery.phase] },
+            { key: 'checkpoint', label: '检查点', children: dialog.recovery.checkpoint_sequence },
+            { key: 'completed', label: '已保存成果', children: `${dialog.recovery.completed_steps} 个研究步骤${dialog.recovery.has_draft ? '和报告草稿' : ''}` },
+            { key: 'budget', label: '剩余预算', children: `${dialog.recovery.remaining_model_calls} 次模型调用，${dialog.recovery.remaining_tokens.toLocaleString('zh-CN')} Tokens，${dialog.recovery.remaining_seconds} 秒` },
+          ]} />
+        </> : dialog.kind === 'control' ? <Alert type={dialog.action === 'resume' ? 'warning' : 'info'} showIcon
           title={dialog.action === 'resume' ? '恢复后可能产生 LLM、检索等 API 费用及本地训练记录。'
             : dialog.action === 'pause' ? '暂停是协作式请求，当前单元可能继续收尾。'
               : '取消不能在工作台撤销；当前单元可能继续收尾，已产生费用不能退回。'} /> : <>
@@ -172,7 +204,7 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
             <Form.Item name="reason" label="决定理由（可选，不要填写密钥）" rules={[{ max: 2000 }]}><Input.TextArea rows={2} maxLength={2000} /></Form.Item>
           </>}
           <Space wrap><Button type="primary" danger={dialog.action === 'cancel' || dialog.action === 'reject'} htmlType="submit" loading={busy} disabled={!!stale || uncertain || dialog.action === 'view'}>
-            {dialog.kind === 'control' ? `确认${controlLabels[dialog.action]}` : dialog.action === 'modify' ? '确认修改并暂停' : dialog.action === 'approve' ? '确认批准并暂停' : dialog.action === 'view' ? '仅查看' : '确认拒绝'}
+            {dialog.kind === 'recovery' ? '授权重新执行并继续' : dialog.kind === 'control' ? `确认${controlLabels[dialog.action]}` : dialog.action === 'modify' ? '确认修改并暂停' : dialog.action === 'approve' ? '确认批准并暂停' : dialog.action === 'view' ? '仅查看' : '确认拒绝'}
           </Button><Button disabled={busy} onClick={() => { setDialog(null); refresh(); }}>关闭并刷新</Button></Space>
         </Form>
       </>}

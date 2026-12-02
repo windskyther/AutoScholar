@@ -25,7 +25,9 @@ from autoscholar.research.context import research_context
 from autoscholar.research.materials import MaterialReader, public_url
 from autoscholar.research.models import SearchResult
 from autoscholar.research.quality_models import (
+    QUALITY_MODEL_RESERVE,
     Material,
+    QualityModelPhase,
     QualityResponse,
     QualityState,
 )
@@ -388,7 +390,9 @@ class ResearchQuality:
             if issue.action == "search" and not issue.search_query:
                 raise ValueError("An evidence gap needs a targeted search query")
 
-    async def _call(self, run: Run, command: str, phase: str) -> QualityResponse:
+    async def _call(
+        self, run: Run, command: str, phase: QualityModelPhase
+    ) -> QualityResponse | None:
         state = run.quality
         if hashlib.sha256(state.bundle.encode()).hexdigest() != state.bundle_sha256:
             error = QualityError()
@@ -397,42 +401,47 @@ class ResearchQuality:
         stage = {"screen": "screening", "refine": "refining", "check": "review"}.get(
             phase, "writing"
         )
-        prefix = [
-            ChatMessage(role="system", content=POLICY),
-            ChatMessage(role="user", content=state.bundle),
-        ]
-        feedback = ""
-        for _ in range(2):
-            # Reserve the remaining mandatory passes; no cache tokens are exempt
-            # from the shared hard token budget. Corrections use the same reserve.
-            budget = current_budget.get()
-            needed = {"screen": 4, "refine": 3, "write": 2, "revise": 2, "check": 1}[phase]
-            if budget and budget.limits.model_calls - budget.used.get("model_calls", 0) < needed:
-                raise BudgetExceeded("model_calls_reserved_for_review")
-            try:
-                with llm_stage(stage):
-                    result = await self.provider.generate(
-                        [*prefix, ChatMessage(role="user", content=command + feedback)],
-                        tools=[TOOL],
-                        tool_choice="auto",
-                    )
-                if len(result.tool_calls) != 1 or result.tool_calls[0].name != TOOL.name:
-                    raise ValueError("Exactly one native submit_research_quality call is required")
-                response = QualityResponse.model_validate(result.tool_calls[0].arguments)
-                self._validate(run, response, phase)
-                return response
-            except LLMResponseError as error:
-                if error.code != "llm_invalid_tool_call":
-                    raise
-                feedback = "\nCorrection: return the exact native tool schema."
-            except ValueError as error:
-                # Only local validation descriptions, never arbitrary model arguments.
-                feedback = "\nCorrection: " + (
-                    "Response fields did not match the schema"
-                    if hasattr(error, "errors")
-                    else str(error)
+        # Reserve the remaining mandatory passes, including when sending a correction.
+        budget = current_budget.get()
+        if budget and (
+            budget.limits.model_calls - budget.used.get("model_calls", 0)
+            < QUALITY_MODEL_RESERVE[phase]
+        ):
+            raise BudgetExceeded("model_calls_reserved_for_review")
+        try:
+            with llm_stage(stage):
+                result = await self.provider.generate(
+                    [
+                        ChatMessage(role="system", content=POLICY),
+                        ChatMessage(role="user", content=state.bundle),
+                        ChatMessage(role="user", content=command + state.correction),
+                    ],
+                    tools=[TOOL],
+                    tool_choice="auto",
                 )
-        raise QualityError()
+            if len(result.tool_calls) != 1 or result.tool_calls[0].name != TOOL.name:
+                raise ValueError("Exactly one native submit_research_quality call is required")
+            response = QualityResponse.model_validate(result.tool_calls[0].arguments)
+            self._validate(run, response, phase)
+        except LLMResponseError as error:
+            if error.code != "llm_invalid_tool_call":
+                raise
+            feedback = "return the exact native tool schema."
+        except ValueError as error:
+            feedback = (
+                "Response fields did not match the schema"
+                if hasattr(error, "errors")
+                else str(error)
+            )
+        else:
+            state.correction = ""
+            return response
+
+        if state.correction:
+            raise QualityError()
+        # The worker checkpoints validation feedback before the next paid call.
+        state.correction = ("\nCorrection: " + feedback)[:512]
+        return None
 
     async def _document(self, run: Run, source: Material) -> None:
         if not run.project_id or not source.chunk_id or run.document_ids == []:
@@ -484,6 +493,8 @@ class ResearchQuality:
                 "and primary sources, not popularity. Do not write a report. decision=continue.",
                 phase,
             )
+            if response is None:
+                return
             state.initial = response.assessments
             ordered = sorted(
                 (item for item in response.assessments if item.verdict != "reject"),
@@ -527,11 +538,13 @@ class ResearchQuality:
                 "Return assessments only and decision=continue.",
                 phase,
             )
+            if response is None:
+                return
             state.assessments = response.assessments
             if not any(item.verdict != "reject" for item in response.assessments):
                 raise QualityError()
             state.phase = "revise" if state.sections else "write"
-        elif phase in {"write", "revise"}:
+        elif phase == "write" or phase == "revise":
             command = (
                 "STAGE write: synthesize a single coherent report for the objective and task type. "
                 "Compare sources, remove repetition, explain disagreements and limitations. "
@@ -554,6 +567,8 @@ class ResearchQuality:
                     }
                 )
             response = await self._call(run, command, phase)
+            if response is None:
+                return
             state.sections = response.sections
             state.phase = "check"
         elif phase == "check":
@@ -569,6 +584,8 @@ class ResearchQuality:
                 "Draft: " + encoded([item.model_dump() for item in state.sections]),
                 phase,
             )
+            if response is None:
+                return
             state.review_history.append(
                 {
                     "round": state.rounds,

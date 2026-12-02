@@ -8,7 +8,7 @@ import type { EventPage, StreamMessage, WorkflowEvent } from './types';
 
 const labels: Record<string, string> = { submitted: '任务已提交', claimed: '任务开始处理', unit_started: '执行单元开始',
   checkpoint_saved: '检查点已保存', budget_saved: '预算已更新', call_started: '外部调用开始', call_finished: '外部调用结束',
-  call_reconciled: '调用回执已核对', recovery_verified: '恢复已核验', checkpoint_rejected: '检查点校验失败',
+  call_reconciled: '调用回执已核对', recovery_verified: '恢复已核验', quality_retry_authorized: '已授权重试模型调用', checkpoint_rejected: '检查点校验失败',
   approval_requested: '等待人工审批', approval_decided: '审批已决定', approval_consumed: '审批已消费',
   pause: '请求暂停', resume: '请求恢复', cancel: '请求取消', memory_retrieved: '已检索 Memory',
   memory_enabled_changed: 'Memory 启用状态改变', experience_recorded: '已记录经验', other: '其他事件' };

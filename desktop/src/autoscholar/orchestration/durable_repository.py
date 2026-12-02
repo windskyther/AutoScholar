@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from sqlalchemy import or_, select, update
@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from autoscholar.agent.database_models import AgentTaskRow
+from autoscholar.core.budget import BudgetLimits
 from autoscholar.core.errors import AppError
 from autoscholar.evidence.store import enqueue_publication, exclude_unfinished_reuse, finish_reuse
 from autoscholar.llm.profiles import ModelProfileRow
@@ -23,6 +24,7 @@ from autoscholar.orchestration.durable_models import (
 from autoscholar.orchestration.task_links import prepare_submission_links
 from autoscholar.orchestration.task_types import is_research
 from autoscholar.rag.database_models import DocumentRow, ProjectRow
+from autoscholar.research.quality_models import QUALITY_MODEL_RESERVE, QualityModelPhase
 
 TERMINAL = {"succeeded", "failed", "budget_exceeded", "cancelled"}
 
@@ -44,6 +46,55 @@ class ExpectedWorkflowState:
     status: str
     checkpoint_sequence: int
     event_sequence: int
+
+
+@dataclass(frozen=True)
+class QualityRecovery:
+    phase: QualityModelPhase
+    call_id: str
+    checkpoint_sequence: int
+    completed_steps: int
+    has_draft: bool
+    remaining_model_calls: int
+    remaining_tokens: int
+    remaining_seconds: int
+    can_retry: bool
+
+
+def quality_recovery(
+    snapshot: Snapshot, job: WorkflowJobRow, ceiling: BudgetLimits
+) -> QualityRecovery | None:
+    """Only retry a missing model result at a checkpointed research quality pass."""
+    phase = cast(QualityModelPhase, snapshot.quality.phase)
+    if (
+        job.status != "recovery_required"
+        or job.error_code != "external_result_uncertain"
+        or job.owner is not None
+        or not is_research(snapshot.workflow_kind)
+        or not any(item.kind == "continuation" for item in snapshot.prior_task_results)
+        or snapshot.stage != "quality"
+        or job.active != {"stage": "quality", "version": snapshot.version}
+        or phase not in QUALITY_MODEL_RESERVE
+        or list(job.pending_calls.values()) != ["llm"]
+    ):
+        return None
+    limits = snapshot.limits.bounded_by(ceiling)
+    calls = max(0, limits.model_calls - job.usage.get("model_calls", 0))
+    tokens = max(0, limits.total_tokens - job.usage.get("total_tokens", 0))
+    seconds = max(0, int(limits.wall_seconds - job.active_seconds))
+    return QualityRecovery(
+        phase=phase,
+        call_id=next(iter(job.pending_calls)),
+        checkpoint_sequence=job.checkpoint_sequence,
+        completed_steps=sum(
+            item.get("status") == "succeeded" for item in snapshot.results.values()
+        ),
+        has_draft=bool(snapshot.quality.sections),
+        remaining_model_calls=calls,
+        remaining_tokens=tokens,
+        remaining_seconds=seconds,
+        can_retry=calls >= QUALITY_MODEL_RESERVE[phase] and tokens > 0 and seconds > 0,
+    )
 
 
 class DurableRepository:
@@ -305,19 +356,53 @@ class DurableRepository:
                 raise AppError(
                     status_code=404, code="workflow_not_found", message="Workflow not found"
                 )
-            checkpoint = await session.scalar(
-                select(WorkflowCheckpointRow).where(
-                    WorkflowCheckpointRow.task_id == task_id,
-                    WorkflowCheckpointRow.sequence == row.checkpoint_sequence,
-                )
-            )
-            if checkpoint is None or checkpoint.sha256 != digest(checkpoint.payload):
-                raise conflict("checkpoint_integrity_failed", "Checkpoint integrity check failed")
-            snapshot = Snapshot.model_validate(checkpoint.payload)
-            if snapshot.task_id != task_id:
-                raise conflict("checkpoint_integrity_failed", "Checkpoint task mismatch")
+            snapshot = await self.load_checkpoint(session, row)
             session.expunge(row)
             return snapshot, row
+
+    @staticmethod
+    async def load_checkpoint(session: AsyncSession, row: WorkflowJobRow) -> Snapshot:
+        checkpoint = await session.scalar(
+            select(WorkflowCheckpointRow).where(
+                WorkflowCheckpointRow.task_id == row.task_id,
+                WorkflowCheckpointRow.sequence == row.checkpoint_sequence,
+            )
+        )
+        if checkpoint is None or checkpoint.sha256 != digest(checkpoint.payload):
+            raise conflict("checkpoint_integrity_failed", "Checkpoint integrity check failed")
+        snapshot = Snapshot.model_validate(checkpoint.payload)
+        if snapshot.task_id != row.task_id:
+            raise conflict("checkpoint_integrity_failed", "Checkpoint task mismatch")
+        return snapshot
+
+    async def retry_quality_call(
+        self, task_id: str, expected: ExpectedWorkflowState, call_id: str, ceiling: BudgetLimits
+    ) -> str:
+        async with self.sessions() as session:
+            job = await self.locked(session, task_id)
+            await self.expect(session, job, expected)
+            snapshot = await self.load_checkpoint(session, job)
+            recovery = quality_recovery(snapshot, job, ceiling)
+            if recovery is None or recovery.call_id != call_id:
+                raise conflict("workflow_state_conflict", "This call cannot be retried")
+            if not recovery.can_retry:
+                raise conflict("autonomous_budget_exceeded", "Insufficient remaining budget")
+            # Keep the original call journal and accounted usage. Clear the in-flight
+            # markers only for this authorized call, in the same transaction as requeue.
+            job.pending_calls = {}
+            job.active = {}
+            job.error_code = None
+            await self.status(session, job, "queued")
+            await self.event(
+                session,
+                task_id,
+                "quality_retry_authorized",
+                call_id=call_id,
+                checkpoint_sequence=job.checkpoint_sequence,
+                phase=recovery.phase,
+            )
+            await session.commit()
+            return job.status
 
     async def claim(
         self,

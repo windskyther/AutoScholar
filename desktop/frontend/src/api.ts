@@ -441,6 +441,14 @@ export class ApiClient {
     return this.write(`/tasks/${encodeURIComponent(id)}/control/${action}`,
       (value): value is ControlReceipt => isControlReceipt(value) && value.task_id === id && statuses[action].includes(value.status), { expected });
   }
+  async retryQualityCall(id: string, callId: string, expected: ExpectedState): Promise<ControlReceipt> {
+    if (!isExpectedState(expected) || expected.status !== 'recovery_required' || !callId || callId.length > 64) {
+      throw new ApiError('request_validation_error', 422);
+    }
+    return this.write(`/tasks/${encodeURIComponent(id)}/recovery/retry`,
+      (value): value is ControlReceipt => isControlReceipt(value) && value.task_id === id && value.status === 'queued',
+      { expected, call_id: callId });
+  }
   async decideApproval(id: string, approvalId: string, decision: ApprovalDecision): Promise<ControlReceipt> {
     if (!isExpectedState(decision.expected) || !['approve', 'reject', 'modify'].includes(decision.action)
       || !/^[0-9a-f]{64}$/.test(decision.operation_sha256) || typeof decision.reason !== 'string' || decision.reason.length > 2000

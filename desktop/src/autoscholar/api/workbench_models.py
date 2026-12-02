@@ -11,7 +11,7 @@ from autoscholar.api.routes.agent import AgentMetricsResponse, EvidenceResponse
 from autoscholar.core.budget import BudgetLimits
 from autoscholar.experiment.models import ExperimentSpecification
 from autoscholar.orchestration.approvals import ApprovalDecision
-from autoscholar.orchestration.durable_repository import ExpectedWorkflowState
+from autoscholar.orchestration.durable_repository import ExpectedWorkflowState, QualityRecovery
 from autoscholar.orchestration.models import TaskPlan
 
 
@@ -156,6 +156,10 @@ class WorkbenchControlRequest(BaseModel):
     expected: WorkbenchExpectedState
 
 
+class WorkbenchRecoveryRequest(WorkbenchControlRequest):
+    call_id: str = Field(min_length=1, max_length=64)
+
+
 class WorkbenchDecisionRequest(ApprovalDecision):
     expected: WorkbenchExpectedState
 
@@ -165,6 +169,7 @@ class WorkbenchControlState(BaseModel):
     status: TaskStatus
     expected: WorkbenchExpectedState | None
     actions: list[Literal["pause", "resume", "cancel"]]
+    recovery: QualityRecovery | None = None
 
 
 class WorkbenchApproval(BaseModel):

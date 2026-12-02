@@ -202,3 +202,42 @@ test('expired authenticated session clears cached pages and does not retry autom
   expect(failedRequests).toBe(1);
   await expect(page.getByRole('link', { name: project.name })).toHaveCount(0);
 });
+
+test('an interrupted follow-up requires explicit authorization to retry its model call', async ({ page }) => {
+  await mockAPI(page);
+  await page.route('**/api/workbench/session', route => route.fulfill({
+    json: { ...session, capabilities: { ...session.capabilities, task_controls: true } },
+  }));
+  const expected = { status: 'recovery_required', checkpoint_sequence: 6, event_sequence: 17 };
+  let submissions = 0;
+  await page.route('**/api/workbench/tasks/task-a/controls', route => route.fulfill({ json: submissions ? {
+    task_id: 'task-a', status: 'queued', actions: ['pause', 'cancel'],
+    expected: { ...expected, status: 'queued', event_sequence: 18 },
+  } : {
+    task_id: 'task-a', status: 'recovery_required', expected, actions: ['cancel'],
+    recovery: { phase: 'screen', call_id: 'uncertain-call', checkpoint_sequence: 6, completed_steps: 1,
+      has_draft: true, remaining_model_calls: 12, remaining_tokens: 48000, remaining_seconds: 123, can_retry: true },
+  } }));
+  await page.route('**/api/workbench/tasks/task-a/approvals?*', route => route.fulfill({
+    json: { task_id: 'task-a', items: [], total: 0, limit: 20, offset: 0 },
+  }));
+  await page.route('**/api/workbench/tasks/task-a/recovery/retry', route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ expected, call_id: 'uncertain-call' });
+    submissions += 1;
+    return route.fulfill({ json: { task_id: 'task-a', status: 'queued' } });
+  });
+  await page.goto('/projects/project-a/tasks/task-a');
+  await page.getByRole('button', { name: '处理待核验调用' }).click();
+  const dialog = page.getByRole('dialog', { name: '处理待核验调用' });
+  await expect(dialog.getByText('重新调用模型可能重复计费')).toBeVisible();
+  await expect(dialog.getByText('资料初筛', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('剩余预算', { exact: true })).toBeVisible();
+  expect(submissions).toBe(0);
+  await dialog.getByRole('button', { name: '关闭并刷新' }).click();
+  expect(submissions).toBe(0);
+  await page.getByRole('button', { name: '处理待核验调用' }).click();
+  await dialog.getByRole('button', { name: '授权重新执行并继续' }).click();
+  await expect(page.getByText('已授权重试，原任务已重新排队。')).toBeVisible();
+  expect(submissions).toBe(1);
+});

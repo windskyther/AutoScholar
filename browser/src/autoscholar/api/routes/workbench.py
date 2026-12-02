@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import Response, StreamingResponse
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from autoscholar import __version__
@@ -29,6 +30,7 @@ from autoscholar.api.workbench_models import (
     WorkbenchControlRequest,
     WorkbenchControlState,
     WorkbenchDecisionRequest,
+    WorkbenchRecoveryRequest,
     WorkbenchSessionResponse,
     WorkflowEventPage,
 )
@@ -45,6 +47,7 @@ from autoscholar.experiment.artifacts import ArtifactError, ArtifactManager
 from autoscholar.llm.profiles import ModelProfileCreate, ModelProfilePublic, ModelProfiles
 from autoscholar.llm.usage import UsageSummary
 from autoscholar.orchestration.approvals import ApprovalDecision
+from autoscholar.orchestration.durable_repository import quality_recovery
 from autoscholar.orchestration.task_types import TASK_TYPES
 
 router = APIRouter(prefix="/workbench", tags=["workbench"])
@@ -146,7 +149,30 @@ async def model_status(
 
 @router.get("/tasks/{task_id}/controls", response_model=WorkbenchControlState)
 async def controls(task_id: str, request: Request) -> WorkbenchControlState:
-    return await store(request).controls(task_id)
+    state = await store(request).controls(task_id)
+    if state.status != "recovery_required" or state.expected is None:
+        return state
+    service = workflow_service(request)
+    try:
+        snapshot, job = await service.repository.snapshot(task_id)
+    except (AppError, ValidationError):
+        # A damaged checkpoint can still be inspected and cancelled via task controls.
+        return state
+    if job.checkpoint_sequence == state.expected.checkpoint_sequence:
+        state.recovery = quality_recovery(snapshot, job, service.service.limits)
+    return state
+
+
+@router.post("/tasks/{task_id}/recovery/retry")
+async def retry_task_recovery(
+    task_id: str, payload: WorkbenchRecoveryRequest, request: Request
+) -> dict[str, str]:
+    await store(request).controls(task_id)
+    service = workflow_service(request)
+    status = await service.repository.retry_quality_call(
+        task_id, payload.expected.guard(), payload.call_id, service.service.limits
+    )
+    return {"task_id": task_id, "status": status}
 
 
 @router.post("/tasks/{task_id}/control/{action}")

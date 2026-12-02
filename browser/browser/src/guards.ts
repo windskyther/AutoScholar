@@ -12,7 +12,7 @@ const numbers = (value: unknown) => record(value) && Object.values(value).every(
 const statuses = new Set(['running', 'succeeded', 'partial', 'failed', 'budget_exceeded',
   'queued', 'pause_requested', 'paused', 'awaiting_approval', 'cancel_requested', 'cancelled', 'recovery_required']);
 export const isTaskStatus = (value: unknown): value is Task['status'] => string(value) && statuses.has(value);
-export const eventKinds = new Set(['submitted', 'claimed', 'call_reconciled', 'recovery_verified', 'checkpoint_rejected',
+export const eventKinds = new Set(['submitted', 'claimed', 'call_reconciled', 'recovery_verified', 'quality_retry_authorized', 'checkpoint_rejected',
   'approval_consumed', 'unit_started', 'budget_saved', 'call_started', 'call_finished', 'checkpoint_saved',
   'pause', 'resume', 'cancel', 'memory_retrieved', 'memory_enabled_changed', 'experience_recorded',
   'approval_requested', 'approval_decided', 'other']);
@@ -143,8 +143,15 @@ export function isControlReceipt(value: unknown): value is ControlReceipt {
 export function isControlState(value: unknown): value is ControlState {
   if (!isControlReceipt(value) || !record(value) || !Array.isArray(value.actions)
     || value.actions.length > 3 || new Set(value.actions).size !== value.actions.length) return false;
-  if (value.expected === null) return value.actions.length === 0;
+  if (value.expected === null) return value.actions.length === 0 && value.recovery == null;
   if (!isExpectedState(value.expected) || value.expected.status !== value.status) return false;
+  const recovery = value.recovery;
+  if (recovery != null && (value.status !== 'recovery_required' || !record(recovery)
+    || !string(recovery.call_id) || recovery.call_id.length < 1 || recovery.call_id.length > 64
+    || value.expected.checkpoint_sequence !== recovery.checkpoint_sequence
+    || !string(recovery.phase) || !['screen', 'refine', 'write', 'revise', 'check'].includes(recovery.phase)
+    || typeof recovery.can_retry !== 'boolean' || typeof recovery.has_draft !== 'boolean'
+    || ![recovery.completed_steps, recovery.remaining_model_calls, recovery.remaining_tokens, recovery.remaining_seconds].every(integer))) return false;
   const allowed = { pause: ['queued', 'running'], resume: ['paused'],
     cancel: ['queued', 'running', 'paused', 'pause_requested', 'awaiting_approval', 'recovery_required'] };
   return value.actions.every((action: unknown) => string(action) && action in allowed

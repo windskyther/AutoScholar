@@ -59,8 +59,12 @@ def research_script() -> list[LLMResult]:
     ]
 
 
-async def research_service(tmp_path: Path, provider: ScriptedProvider) -> tuple[Any, Any]:
-    service, engine = await workflow(tmp_path, provider, FakeExperimentSandbox())
+async def research_service(
+    tmp_path: Path, provider: ScriptedProvider, *, database_url: str | None = None
+) -> tuple[Any, Any]:
+    service, engine = await workflow(
+        tmp_path, provider, FakeExperimentSandbox(), database_url=database_url
+    )
     service.runner = AgentRunner(
         provider=service.provider,
         repository=service.tasks,

@@ -73,11 +73,22 @@ class QualityResponse(Strict):
     decision: Literal["continue", "accept", "revise", "insufficient"]
 
 
+QualityModelPhase = Literal["screen", "refine", "write", "revise", "check"]
+QUALITY_MODEL_RESERVE: dict[QualityModelPhase, int] = {
+    "screen": 4,
+    "refine": 3,
+    "write": 2,
+    "revise": 2,
+    "check": 1,
+}
+
+
 class QualityState(Strict):
     schema_version: Literal[1] = 1
     phase: Literal[
         "collect", "screen", "read", "refine", "write", "check", "revise", "supplement", "done"
     ] = "collect"
+    correction: str = Field(default="", max_length=512)
     materials: list[Material] = Field(default_factory=list, max_length=40)
     bundle: str = ""
     bundle_sha256: str = ""

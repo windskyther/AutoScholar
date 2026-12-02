@@ -31,6 +31,7 @@ KINDS = {
     "claimed",
     "call_reconciled",
     "recovery_verified",
+    "quality_retry_authorized",
     "checkpoint_rejected",
     "approval_consumed",
     "unit_started",
