@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 import pytest
@@ -41,6 +42,7 @@ async def test_interrupted_write_releases_lock(
             session.add(job)
 
         original = aiosqlite.Cursor.execute
+        deadline = asyncio.timeout(5)
         target = {
             "audit": "INSERT INTO security_audit",
             "event_sequence": "UPDATE agent_tasks",
@@ -48,7 +50,9 @@ async def test_interrupted_write_releases_lock(
             "expect": "UPDATE agent_tasks",
         }[operation]
 
-        async def pause_after_write(cursor, sql, *args):
+        async def pause_after_write(
+            cursor: aiosqlite.Cursor, sql: str, *args: Any
+        ) -> aiosqlite.Cursor:
             result = await original(cursor, sql, *args)
             if sql.startswith(target):
                 if timeout:
@@ -58,9 +62,8 @@ async def test_interrupted_write_releases_lock(
                 await asyncio.Future()
             return result
 
-        async def write():
-            nonlocal deadline
-            async with asyncio.timeout(5) as deadline:
+        async def write() -> None:
+            async with deadline:
                 if operation == "audit":
                     await audit.write(record)
                 else:
@@ -71,7 +74,6 @@ async def test_interrupted_write_releases_lock(
                             await repo.expect(session, job, ExpectedWorkflowState("running", 0, 0))
                         await session.commit()
 
-        deadline: asyncio.Timeout
         with monkeypatch.context() as patch:
             patch.setattr(aiosqlite.Cursor, "execute", pause_after_write)
             task = asyncio.create_task(write())

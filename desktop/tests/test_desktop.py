@@ -1,6 +1,7 @@
 import asyncio
 import threading
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 import httpx
@@ -107,7 +108,7 @@ async def test_real_desktop_session_persists(
         client.headers["X-AutoScholar-Session"] = TOKEN
         original_execute = aiosqlite.Cursor.execute
 
-        async def stall_audit(cursor, sql, *args):
+        async def stall_audit(cursor: aiosqlite.Cursor, sql: str, *args: Any) -> aiosqlite.Cursor:
             result = await original_execute(cursor, sql, *args)
             if sql.startswith("INSERT INTO security_audit"):
                 await asyncio.Future()
