@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -58,7 +58,7 @@ class ExpectedWorkflowState:
 
 @dataclass(frozen=True)
 class QualityRecovery:
-    phase: QualityModelPhase
+    phase: QualityModelPhase | Literal["planner", "replanner", "reviewer", "writer"]
     call_id: str
     checkpoint_sequence: int
     completed_steps: int
@@ -72,19 +72,23 @@ class QualityRecovery:
 def quality_recovery(
     snapshot: Snapshot, job: WorkflowJobRow, ceiling: BudgetLimits
 ) -> QualityRecovery | None:
-    """Only retry a missing model result at a checkpointed research quality pass."""
-    phase = cast(QualityModelPhase, snapshot.quality.phase)
+    """Authorize a single uncertain model call at a replayable checkpoint."""
     if (
         job.status != "recovery_required"
         or job.error_code != "external_result_uncertain"
         or job.owner is not None
-        or not is_research(snapshot.workflow_kind)
-        or not any(item.kind == "continuation" for item in snapshot.prior_task_results)
-        or snapshot.stage != "quality"
-        or job.active != {"stage": "quality", "version": snapshot.version}
-        or phase not in QUALITY_MODEL_RESERVE
+        or job.active != {"stage": snapshot.stage, "version": snapshot.version}
         or list(job.pending_calls.values()) != ["llm"]
     ):
+        return None
+    phase: QualityModelPhase | Literal["planner", "replanner", "reviewer", "writer"]
+    if snapshot.stage == "quality" and snapshot.quality.phase in QUALITY_MODEL_RESERVE:
+        phase = snapshot.quality.phase
+        reserve = QUALITY_MODEL_RESERVE[phase]
+    elif snapshot.stage in ("planner", "replanner", "reviewer", "writer"):
+        phase = snapshot.stage
+        reserve = 1
+    else:
         return None
     limits = snapshot.limits.bounded_by(ceiling)
     calls = max(0, limits.model_calls - job.usage.get("model_calls", 0))
@@ -101,7 +105,7 @@ def quality_recovery(
         remaining_model_calls=calls,
         remaining_tokens=tokens,
         remaining_seconds=seconds,
-        can_retry=calls >= QUALITY_MODEL_RESERVE[phase] and tokens > 0 and seconds > 0,
+        can_retry=calls >= reserve and tokens > 0 and seconds > 0,
     )
 
 

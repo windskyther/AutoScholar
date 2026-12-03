@@ -163,6 +163,19 @@ async def controls(task_id: str, request: Request) -> WorkbenchControlState:
     return state
 
 
+@router.post("/tasks/{task_id}/recovery/reconcile")
+async def reconcile_task_recovery(
+    task_id: str, payload: WorkbenchControlRequest, request: Request
+) -> dict[str, str]:
+    state = await store(request).controls(task_id)
+    if state.status != "recovery_required" or state.expected != payload.expected:
+        raise AppError(status_code=409, code="workbench_state_stale", message="Task state changed")
+    result = await workflow_service(request).reconcile(
+        task_id, payload.expected.checkpoint_sequence
+    )
+    return {"task_id": task_id, "status": result["status"]}
+
+
 @router.post("/tasks/{task_id}/recovery/retry")
 async def retry_task_recovery(
     task_id: str, payload: WorkbenchRecoveryRequest, request: Request

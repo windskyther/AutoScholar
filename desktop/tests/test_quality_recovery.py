@@ -214,3 +214,50 @@ async def test_followup_recovery_is_explicit_and_checkpointed(
             assert not await durable.tick(task_id)
     finally:
         await engine.dispose()
+
+
+async def test_review_first_planner_call_then_continue_same_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = ScriptedProvider(research_script())
+    service, engine = await research_service(tmp_path, provider)
+    durable = DurableService(service)
+    try:
+        task_id, _ = await durable.submit(
+            {"objective": OBJECTIVE, "workflow_kind": "research", "project_id": "research-project"},
+            "planner-recovery",
+        )
+
+        async def interrupted(*args: Any, **kwargs: Any) -> LLMResult:
+            raise httpx.ReadTimeout("missing planner response")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(provider, "generate", interrupted)
+            assert await durable.tick(task_id)
+        app = FastAPI()
+        app.state.agent_repository = service.tasks
+        app.state.durable_service = durable
+        register_exception_handlers(app)
+        app.include_router(router)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            base = f"/workbench/tasks/{task_id}"
+            state = (await client.get(base + "/controls")).json()
+            assert state["recovery"]["phase"] == "planner" and state["recovery"]["can_retry"]
+            expected = {"expected": state["expected"]}
+            receipt = await client.post(base + "/recovery/reconcile", json=expected)
+            assert receipt.json()["status"] == "recovery_required"
+            assert not provider.calls
+            payload = expected | {"call_id": state["recovery"]["call_id"]}
+            assert (await client.post(base + "/recovery/retry", json=payload)).json() == {
+                "task_id": task_id, "status": "queued"
+            }
+            assert (await client.post(base + "/recovery/retry", json=payload)).status_code == 409
+        for _ in range(30):
+            if not await durable.tick(task_id):
+                break
+        _, job = await durable.repository.snapshot(task_id)
+        assert job.status == "succeeded"
+    finally:
+        await engine.dispose()

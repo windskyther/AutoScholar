@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Alert, Collapse, Empty, Table, Tag } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useConnection } from './connection';
@@ -35,7 +34,6 @@ function QualityDetails({ taskId, running }: { taskId: string; running: boolean 
   </>;
 }
 export default function ResearchQuality({ taskId, running }: { taskId: string; running: boolean }) {
-  const [open, setOpen] = useState(false);
-  return <Collapse className="quality-audit" activeKey={open ? ['quality'] : []} onChange={keys => setOpen(keys.length > 0)}
-    items={[{ key: 'quality', label: '资料筛选与审稿', children: open ? <QualityDetails taskId={taskId} running={running} /> : null }]} />;
+  return <Collapse className="quality-audit" destroyOnHidden
+    items={[{ key: 'quality', label: '资料筛选与审稿', children: <QualityDetails taskId={taskId} running={running} /> }]} />;
 }

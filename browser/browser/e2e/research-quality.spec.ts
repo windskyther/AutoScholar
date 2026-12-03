@@ -45,4 +45,14 @@ test('quality audit opens on demand with source links, review reasons and no int
   await expect(page.getByText('原文只支持有限范围')).toBeVisible();
   await expect(page.getByText('原始来源与主题相关')).toHaveCount(2);
   await expect(page.locator('body')).not.toContainText('ff0cf6b9-e4cd-4d78-8aa4-5b864c2019c6');
+  const header = page.getByText('资料筛选与审稿', { exact: true });
+  const presentDuringClose = await header.evaluate(async (element) => {
+    element.click();
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    return Boolean(document.querySelector('.quality-audit a[href="https://example.org/study"]'));
+  });
+  expect(presentDuringClose).toBe(true);
+  await expect(page.locator('.quality-audit a')).toHaveCount(0);
+  await page.getByText('资料筛选与审稿', { exact: true }).click();
+  await expect(page.getByText('结论已通过资料审查')).toBeVisible();
 });

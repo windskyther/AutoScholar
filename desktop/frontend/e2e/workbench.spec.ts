@@ -203,7 +203,8 @@ test('expired authenticated session clears cached pages and does not retry autom
   await expect(page.getByRole('link', { name: project.name })).toHaveCount(0);
 });
 
-test('an interrupted follow-up requires explicit authorization to retry its model call', async ({ page }) => {
+for (const [phase, label] of [['planner', '规划任务'], ['screen', '资料初筛']])
+test(`an interrupted ${phase} call requires explicit authorization to retry`, async ({ page }) => {
   await mockAPI(page);
   await page.route('**/api/workbench/session', route => route.fulfill({
     json: { ...session, capabilities: { ...session.capabilities, task_controls: true } },
@@ -215,7 +216,7 @@ test('an interrupted follow-up requires explicit authorization to retry its mode
     expected: { ...expected, status: 'queued', event_sequence: 18 },
   } : {
     task_id: 'task-a', status: 'recovery_required', expected, actions: ['cancel'],
-    recovery: { phase: 'screen', call_id: 'uncertain-call', checkpoint_sequence: 6, completed_steps: 1,
+    recovery: { phase, call_id: 'uncertain-call', checkpoint_sequence: 6, completed_steps: 1,
       has_draft: true, remaining_model_calls: 12, remaining_tokens: 48000, remaining_seconds: 123, can_retry: true },
   } }));
   await page.route('**/api/workbench/tasks/task-a/approvals?*', route => route.fulfill({
@@ -228,18 +229,44 @@ test('an interrupted follow-up requires explicit authorization to retry its mode
     return route.fulfill({ json: { task_id: 'task-a', status: 'queued' } });
   });
   await page.goto('/projects/project-a/tasks/task-a');
-  await page.getByRole('button', { name: '处理待核验调用' }).click();
-  const dialog = page.getByRole('dialog', { name: '处理待核验调用' });
+  await page.getByRole('button', { name: '审查并继续任务' }).click();
+  const dialog = page.getByRole('dialog', { name: '审查并继续任务' });
   await expect(dialog.getByText('重新调用模型可能重复计费')).toBeVisible();
-  await expect(dialog.getByText('资料初筛', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(label, { exact: true })).toBeVisible();
   await expect(dialog.getByText('剩余预算', { exact: true })).toBeVisible();
   expect(submissions).toBe(0);
   await dialog.getByRole('button', { name: '关闭并刷新' }).click();
   expect(submissions).toBe(0);
-  await page.getByRole('button', { name: '处理待核验调用' }).click();
+  await page.getByRole('button', { name: '审查并继续任务' }).click();
   await dialog.getByRole('button', { name: '授权重新执行并继续' }).click();
   await expect(page.getByText('已授权重试，原任务已重新排队。')).toBeVisible();
   expect(submissions).toBe(1);
+});
+
+test('review an interrupted operation using saved receipts', async ({ page }) => {
+  await mockAPI(page);
+  const expected = { status: 'recovery_required', checkpoint_sequence: 3, event_sequence: 7 };
+  await page.route('**/api/workbench/session', route => route.fulfill({
+    json: { ...session, capabilities: { ...session.capabilities, task_controls: true } },
+  }));
+  await page.route('**/tasks/task-a/controls', route => route.fulfill({ json: {
+    task_id: 'task-a', status: expected.status, expected, actions: ['cancel'], recovery: null,
+  } }));
+  await page.route('**/tasks/task-a/approvals?*', route => route.fulfill({
+    json: { task_id: 'task-a', items: [], total: 0, limit: 20, offset: 0 },
+  }));
+  let attempts = 0;
+  await page.route('**/tasks/task-a/recovery/reconcile', route => {
+    expect(route.request().postDataJSON()).toEqual({ expected });
+    attempts++;
+    return route.fulfill({ json: { task_id: 'task-a', status: 'recovery_required' } });
+  });
+  await page.goto('/projects/project-a/tasks/task-a');
+  await page.getByRole('button', { name: '审查执行记录' }).click();
+  expect(attempts).toBe(0);
+  await page.getByRole('button', { name: '核对回执并继续' }).click();
+  await expect(page.getByText(/现有执行记录不足以确认结果/)).toBeVisible();
+  expect(attempts).toBe(1);
 });
 
 test('a research goal shows one status, cumulative tokens and the latest report', async ({ page }) => {

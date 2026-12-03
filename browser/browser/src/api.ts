@@ -444,6 +444,11 @@ export class ApiClient {
     return this.write(`/tasks/${encodeURIComponent(id)}/control/${action}`,
       (value): value is ControlReceipt => isControlReceipt(value) && value.task_id === id && statuses[action].includes(value.status), { expected });
   }
+  async reconcileTask(id: string, expected: ExpectedState): Promise<ControlReceipt> {
+    return this.write(`/tasks/${encodeURIComponent(id)}/recovery/reconcile`,
+      (value): value is ControlReceipt => isControlReceipt(value) && value.task_id === id
+        && ['queued', 'recovery_required'].includes(value.status), { expected });
+  }
   async retryQualityCall(id: string, callId: string, expected: ExpectedState): Promise<ControlReceipt> {
     if (!isExpectedState(expected) || expected.status !== 'recovery_required' || !callId || callId.length > 64) {
       throw new ApiError('request_validation_error', 422);

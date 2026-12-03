@@ -98,7 +98,7 @@ export type ControlAction = 'pause' | 'resume' | 'cancel';
 export type ApprovalAction = 'approve' | 'reject' | 'modify';
 export interface ExpectedState { status: TaskStatus; checkpoint_sequence: number; event_sequence: number }
 export interface QualityRecovery {
-  phase: 'screen' | 'refine' | 'write' | 'revise' | 'check';
+  phase: 'screen' | 'refine' | 'write' | 'revise' | 'check' | 'planner' | 'replanner' | 'reviewer' | 'writer';
   call_id: string;
   checkpoint_sequence: number;
   completed_steps: number;
