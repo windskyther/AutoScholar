@@ -1,5 +1,7 @@
 """Desktop-only SQLite schema and single-process admission policy."""
 
+import asyncio
+import logging
 import math
 import time
 from collections import defaultdict, deque
@@ -18,7 +20,20 @@ class DesktopDatabase(Database):
     def __init__(self, path: Path) -> None:
         super().__init__(URL.create("sqlite+aiosqlite", database=str(path)).render_as_string())
         event.listen(self._engine.sync_engine, "connect", self._configure)
+        event.listen(self._engine.sync_engine, "invalidate", self._rollback_cancelled)
         event.listen(self._engine.sync_engine, "before_cursor_execute", self._reserve_write)
+
+    @staticmethod
+    def _rollback_cancelled(connection: Any, _: Any, error: BaseException | None) -> None:
+        if connection is None or not isinstance(error, asyncio.CancelledError):
+            return
+        # SQLite can defer close while a cancelled statement still owns a cursor.
+        # Queue rollback behind the statement on the same aiosqlite worker before
+        # SQLAlchemy discards this connection, even if the statement is still running.
+        try:
+            connection.rollback()
+        except (Exception, asyncio.CancelledError):
+            logging.getLogger(__name__).warning("Cancelled SQLite connection rollback interrupted")
 
     @staticmethod
     def _reserve_write(

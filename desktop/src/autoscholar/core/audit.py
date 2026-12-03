@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Protocol
 
-from sqlalchemy import JSON, DateTime, Integer, String, func
+from sqlalchemy import JSON, DateTime, Integer, String, func, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -64,7 +64,9 @@ class DatabaseAuditSink:
 
     async def write(self, event: AuditEvent) -> None:
         async with self.sessions() as session, session.begin():
-            session.add(SecurityAuditRow(**asdict(event)))
+            # No generated values are consumed. A cancelled SQLite RETURNING
+            # cursor could otherwise keep the writer alive after connection close.
+            await session.execute(insert(SecurityAuditRow).inline().values(**asdict(event)))
 
 
 class UnavailableAuditSink:

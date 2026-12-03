@@ -2,6 +2,7 @@ import asyncio
 import threading
 from pathlib import Path
 
+import aiosqlite
 import httpx
 import pytest
 from pydantic import SecretStr
@@ -104,7 +105,23 @@ async def test_real_desktop_session_persists(
         cache_url = "/api/desktop/model-cache"
         assert (await client.delete(cache_url)).status_code == 403
         client.headers["X-AutoScholar-Session"] = TOKEN
-        assert (await client.get("/api/workbench/session")).status_code == 200
+        original_execute = aiosqlite.Cursor.execute
+
+        async def stall_audit(cursor, sql, *args):
+            result = await original_execute(cursor, sql, *args)
+            if sql.startswith("INSERT INTO security_audit"):
+                await asyncio.Future()
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(aiosqlite.Cursor, "execute", stall_audit)
+            response = await client.get("/api/workbench/session")
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "audit_unavailable"
+        pages = await asyncio.gather(
+            client.get("/api/workbench/session"), client.get("/api/workbench/projects")
+        )
+        assert all(page.status_code == 200 for page in pages)
         assert (await client.post("/api/workbench/agent/run")).status_code == 404
         assert (
             await client.get("/api/workbench/session", headers={"Origin": "http://other.local"})
