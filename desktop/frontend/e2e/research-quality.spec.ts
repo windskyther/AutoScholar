@@ -47,6 +47,7 @@ test('quality audit opens on demand with source links, review reasons and no int
   await expect(page.locator('body')).not.toContainText('ff0cf6b9-e4cd-4d78-8aa4-5b864c2019c6');
   const header = page.getByText('资料筛选与审稿', { exact: true });
   const presentDuringClose = await header.evaluate(async (element) => {
+    if (!(element instanceof HTMLElement)) throw new Error('Expected a clickable panel header');
     element.click();
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     return Boolean(document.querySelector('.quality-audit a[href="https://example.org/study"]'));
