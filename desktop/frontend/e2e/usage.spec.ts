@@ -143,7 +143,7 @@ async function recordPageFades(page: Page) {
     const fades: string[] = [];
     Object.assign(window, { pageFades: fades });
     document.addEventListener('animationstart', event => {
-      if (event.animationName.startsWith('workspace-page-')) fades.push(event.animationName);
+      if (event.animationName === 'page-enter') fades.push(event.animationName);
     });
   });
   return () => page.evaluate(() => (window as unknown as { pageFades: string[] }).pageFades.slice().sort());
@@ -162,7 +162,7 @@ test('a first visit keeps the destination visible while code and data load', asy
   await page.goto('/projects');
   await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
   await page.getByRole('link', { name: '用量统计', exact: true }).click();
-  await expect.poll(fades).toEqual(['workspace-page-in', 'workspace-page-out']);
+  await expect.poll(fades).toEqual(['page-enter']);
   await expect.poll(() => codeRequested).toBe(true);
   await expect(page.locator('.loading, .ant-spin-spinning, .anticon-loading, .anticon-spin')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '用量统计' })).toBeVisible();
@@ -177,13 +177,13 @@ test('a first visit keeps the destination visible while code and data load', asy
   await expect(page.getByTestId('usage-totals')).toBeVisible();
   await page.getByText('按模型', { exact: true }).click();
   await expect(page.getByRole('heading', { name: '模型用量分布' })).toBeVisible();
-  expect(await fades()).toEqual(['workspace-page-in', 'workspace-page-out']);
+  expect(await fades()).toEqual(['page-enter']);
   await page.reload();
   await expect(page.getByTestId('usage-totals')).toBeVisible();
   expect(await fades()).toEqual([]);
 });
 
-test('navigation crossfades once and reduced motion skips the return fade', async ({ page }) => {
+test('navigation plays the original page entry once and reduced motion skips the return fade', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const fades = await recordPageFades(page);
   await fixture(page);
@@ -192,9 +192,11 @@ test('navigation crossfades once and reduced motion skips the return fade', asyn
   expect(await fades()).toEqual([]);
   await page.getByRole('link', { name: '用量统计', exact: true }).click();
   await expect(page.getByTestId('usage-totals')).toBeVisible();
-  await expect.poll(fades).toEqual(['workspace-page-in', 'workspace-page-out']);
+  await expect.poll(fades).toEqual(['page-enter']);
   const frame = page.locator('.page-transition');
-  await expect(frame).toHaveCSS('animation-name', 'none');
+  await expect(frame).toHaveCSS('animation-name', 'page-enter');
+  await expect(frame).toHaveCSS('animation-duration', '0.9s');
+  await expect(frame).toHaveCSS('animation-timing-function', 'cubic-bezier(0.22, 0.61, 0.36, 1)');
   const sameFrame = await frame.elementHandle();
   await page.getByText('按模型', { exact: true }).click();
   await expect(page.getByRole('heading', { name: '模型用量分布' })).toBeVisible();
@@ -203,5 +205,5 @@ test('navigation crossfades once and reduced motion skips the return fade', asyn
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goBack();
   await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
-  expect(await fades()).toEqual(['workspace-page-in', 'workspace-page-out']);
+  expect(await fades()).toEqual(['page-enter']);
 });
