@@ -189,6 +189,20 @@ async def test_real_desktop_session_persists(
             assert (root / directory / "fixture").read_bytes() == b"keep"
         report = await client.get(f"/api/workbench/tasks/{task_id}/output/markdown")
         assert report.status_code == 200 and "LoRA" in report.text
+        from io import BytesIO
+
+        from pypdf import PdfWriter
+
+        writer = PdfWriter()
+        writer.add_blank_page(width=120, height=120)
+        pdf = BytesIO()
+        writer.write(pdf)
+        pdf_path = f"/api/workbench/tasks/{task_id}/output/pdf"
+        receipt = await client.post(
+            pdf_path, files={"file": ("paper.pdf", pdf.getvalue(), "application/pdf")}
+        )
+        assert receipt.status_code == 200, receipt.text
+        assert (await client.get(pdf_path)).content == pdf.getvalue()
 
     source = DesktopDatabase(root / "library.sqlite3")
     try:
@@ -201,3 +215,23 @@ async def test_real_desktop_session_persists(
             assert await session.scalar(text("SELECT id FROM projects")) == project
     finally:
         await source.close()
+
+
+async def test_existing_desktop_library_adds_report_storage(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "library.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE agent_tasks (id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO agent_tasks VALUES ('existing')")
+        db.execute("PRAGMA user_version=1")
+    library = DesktopDatabase(path)
+    try:
+        await library.initialize()
+        await library.initialize()
+        with sqlite3.connect(path) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (2,)
+            assert db.execute("SELECT id FROM agent_tasks").fetchone() == ("existing",)
+            assert db.execute("SELECT COUNT(*) FROM task_report_pdfs").fetchone() == (0,)
+    finally:
+        await library.close()

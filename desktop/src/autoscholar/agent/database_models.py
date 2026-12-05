@@ -37,16 +37,12 @@ class AgentTaskRow(Base):
     answer: Mapped[str | None] = mapped_column(Text, nullable=True)
     metrics: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
     mode: Mapped[str] = mapped_column(String(16), default="compute")
-    research_sources: Mapped[list[str]] = mapped_column(
-        JSON, default=lambda: ["web", "paper"]
-    )
+    research_sources: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["web", "paper"])
     citations: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     warnings: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -95,9 +91,7 @@ class ToolCallRow(Base):
     status: Mapped[str] = mapped_column(String(32))
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     duration_ms: Mapped[float] = mapped_column(Float)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     task: Mapped[AgentTaskRow] = relationship(back_populates="tool_calls")
 
 
@@ -128,9 +122,7 @@ class EvidenceRow(Base):
     chunk_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     section: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     task: Mapped[AgentTaskRow] = relationship(back_populates="evidence")
 
 
@@ -152,9 +144,7 @@ class ExperimentRow(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -164,6 +154,16 @@ class ExperimentRow(Base):
         cascade="all, delete-orphan",
         order_by="ArtifactRow.created_at",
     )
+
+
+class TaskReportPDFRow(Base):
+    __tablename__ = "task_report_pdfs"
+
+    task_id: Mapped[str] = mapped_column(
+        ForeignKey("agent_tasks.id", ondelete="CASCADE"), primary_key=True
+    )
+    sha256: Mapped[str] = mapped_column(String(64))
+    content: Mapped[bytes] = mapped_column()
 
 
 class ArtifactRow(Base):
@@ -182,9 +182,7 @@ class ArtifactRow(Base):
     media_type: Mapped[str] = mapped_column(String(100))
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     sha256: Mapped[str] = mapped_column(String(64))
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     experiment: Mapped[ExperimentRow] = relationship(back_populates="artifacts")
 
 

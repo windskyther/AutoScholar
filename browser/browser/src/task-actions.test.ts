@@ -41,3 +41,22 @@ it('removes exactly the selected project-scoped goal with one authenticated DELE
   expect(fetcher.mock.calls[0][1]).toMatchObject({ method: 'DELETE', headers: { } });
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('submits the compiled PDF and expected version, then downloads the binary attachment', async () => {
+  const previous = 'a'.repeat(64);
+  const receipt = { task_id: 'goal-a', sha256: 'b'.repeat(64) };
+  const bytes = new Uint8Array([37, 80, 68, 70, 45, 255, 0]);
+  const file = new File([bytes], 'paper.pdf', { type: 'application/pdf' });
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(receipt))
+    .mockResolvedValueOnce(new Response(bytes, { headers: { 'Content-Type': 'application/pdf' } }));
+  vi.stubGlobal('fetch', fetcher);
+  const api = new ApiClient();
+  expect(await api.uploadReportPDF('goal-a', file, previous)).toEqual(receipt);
+  const [url, init] = fetcher.mock.calls[0];
+  expect(url).toBe('/api/workbench/tasks/goal-a/output/pdf');
+  expect(init.body.get('previous_sha256')).toBe(previous);
+  expect(new Uint8Array(await init.body.get('file').arrayBuffer())).toEqual(bytes);
+  const pdf = await api.downloadReport('goal-a', 'pdf');
+  expect(pdf.type).toBe('application/pdf');
+  expect(new Uint8Array(await pdf.arrayBuffer())).toEqual(bytes);
+});

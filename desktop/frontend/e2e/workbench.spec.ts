@@ -314,3 +314,31 @@ test('a research goal shows one status, cumulative tokens and the latest report'
   await expect(page.getByRole('heading', { name: '综合研究报告' })).toBeVisible();
   await expect(page.getByRole('link', { name: '查看该轮记录' })).toHaveAttribute('href', '/projects/project-a/tasks/followup-a');
 });
+
+
+test('receives and downloads a compiled paper from task files', async ({ page }) => {
+  await mockAPI(page);
+  await page.route('**/api/workbench/session', route => route.fulfill({ json: {
+    ...session, capabilities: { ...session.capabilities, resource_browser: true, report_pdf: true },
+  } }));
+  await page.route('**/tasks/task-a/resources/**', route => route.fulfill({ json: {
+    task_id: task.task_id, items: [], total: 0, limit: 20, offset: 0,
+  } }));
+  const pdf = Buffer.from('%PDF-offline-browser-fixture');
+  let sha256: string | null = null;
+  await page.route('**/tasks/task-a/output/pdf/status', route => route.fulfill({ json: { task_id: task.task_id, sha256 } }));
+  await page.route('**/tasks/task-a/output/pdf', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ contentType: 'application/pdf', body: pdf });
+    expect(route.request().postDataBuffer()?.includes(pdf)).toBe(true);
+    sha256 = 'a'.repeat(64);
+    return route.fulfill({ json: { task_id: task.task_id, sha256 } });
+  });
+  await page.goto('/projects/project-a/tasks/task-a');
+  await page.getByRole('tab', { name: '文件与报告' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '上传论文 PDF' }).click();
+  await (await chooser).setFiles({ name: 'paper.pdf', mimeType: 'application/pdf', buffer: pdf });
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: '下载论文 PDF' }).click();
+  expect((await downloaded).suggestedFilename()).toBe('report.pdf');
+});

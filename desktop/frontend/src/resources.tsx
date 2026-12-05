@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Empty, Modal, Space, Table, Tabs, Tag } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useConnection } from './connection';
+import ReportPDF from './report-pdf';
 import { errorMessage } from './api';
 import { QueryError } from './components';
 import { safeExternalURL } from './resource-guards';
@@ -64,7 +65,7 @@ function Experiments({ taskId }: { taskId: string }) {
       pagination={{ current: page, total: query.data.total, pageSize: 20, showSizeChanger: false, onChange: setPage }} />;
 }
 function Files({ taskId }: { taskId: string }) {
-  const { api } = useConnection(); const [page, setPage] = useState(1);
+  const { api, session } = useConnection(); const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<ArtifactResource | null>(null);
   const [text, setText] = useState(''); const [image, setImage] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false); const [error, setError] = useState<string | null>(null);
@@ -108,6 +109,7 @@ function Files({ taskId }: { taskId: string }) {
     finally { if (pending.current === controller) { pending.current = null; setBusy(false); } }
   }
   return <>
+    {session?.capabilities.report_pdf && <ReportPDF key={taskId} taskId={taskId} />}
     {error && !selected && <Alert type="error" title={error} />}
     {query.isPending ? null : query.isError ? <QueryError error={query.error} retry={() => void query.refetch()} />
       : <Table<ArtifactResource> rowKey="id" dataSource={query.data.items} scroll={{ x: 950 }} size="small" columns={[

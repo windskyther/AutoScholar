@@ -68,8 +68,13 @@ class DesktopDatabase(Database):
                 await connection.exec_driver_sql(
                     "CREATE TABLE desktop_cache (key TEXT PRIMARY KEY, payload TEXT, expires REAL)"
                 )
-                await connection.exec_driver_sql("PRAGMA user_version=1")
-            elif version != 1:
+                await connection.exec_driver_sql("PRAGMA user_version=2")
+            elif version == 1:
+                await connection.run_sync(
+                    lambda db: Base.metadata.tables["task_report_pdfs"].create(db, checkfirst=True)
+                )
+                await connection.exec_driver_sql("PRAGMA user_version=2")
+            elif version != 2:
                 raise ValueError("Unsupported desktop database version")
             await connection.commit()
 

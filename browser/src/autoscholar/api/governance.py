@@ -38,7 +38,7 @@ def category_for(scope: Scope) -> str:
         return "llm"
     if path == "/agent/tasks":
         return "submit"
-    if path.endswith("/documents") and method == "POST":
+    if path.endswith(("/documents", "/output/pdf")) and method == "POST":
         return "upload"
     return "write"
 

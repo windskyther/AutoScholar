@@ -21,6 +21,12 @@ function workbenchFetch(path: string, options: RequestInit): Promise<Response> {
   return fetch(path, { ...options, headers });
 }
 
+function reportReceipt(id: string) {
+  return (value: unknown): value is { task_id: string; sha256: string | null } =>
+    !!value && typeof value === 'object' && 'task_id' in value && value.task_id === id
+    && 'sha256' in value && (value.sha256 === null || typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256));
+}
+
 export class ApiError extends Error {
   constructor(public code: string, public status = 0, public requestId: string | null = null) {
     super(code);
@@ -66,6 +72,8 @@ const messages: Record<string, string> = {
   task_followup_in_progress: '这个研究目标还有一轮任务在进行，请等它结束后再追加。',
   task_continuation_unavailable: '上一轮任务必须已经结束，且仍在当前项目中。',
   response_too_large: '响应超过安全大小上限。',
+  report_pdf_changed: '报告已更新，请核对最新版本后再替换。',
+  report_pdf_missing: '该任务还没有 PDF 报告。',
   request_validation_error: '输入或查询参数不合法。',
   write_result_unknown: '请求结果未确认，请先核查；不会自动重试。',
   duplicate_document: '该 PDF 已存在于此项目。',
@@ -231,14 +239,28 @@ export class ApiClient {
     return this.request(`/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
       { method: 'DELETE', empty: true });
   }
-  async downloadMarkdown(id: string, signal?: AbortSignal): Promise<Blob> {
+  reportPDFStatus(id: string, signal?: AbortSignal) {
+    return this.checked(`/tasks/${encodeURIComponent(id)}/output/pdf/status`, reportReceipt(id), signal);
+  }
+  uploadReportPDF(id: string, file: File, previous: string | null) {
+    if (file.size > 8 * 1024 * 1024) throw new ApiError('document_too_large', 413);
+    const body = new FormData();
+    body.append('file', file);
+    if (previous) body.append('previous_sha256', previous);
+    return this.write(`/tasks/${encodeURIComponent(id)}/output/pdf`, reportReceipt(id), body);
+  }
+  downloadMarkdown(id: string, signal?: AbortSignal) {
+    return this.downloadReport(id, 'markdown', signal);
+  }
+  async downloadReport(id: string, format: 'markdown' | 'pdf', signal?: AbortSignal): Promise<Blob> {
+    const media = format === 'pdf' ? 'application/pdf' : 'text/markdown';
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new ApiError('invalid_response');
     if (!this.connected) throw new ApiError('local_access_denied', 401);
     const controller = new AbortController(); this.#streams.add(controller);
     const combined = AbortSignal.any([controller.signal, AbortSignal.timeout(30000), ...(signal ? [signal] : [])]);
     let response: Response | undefined;
     try {
-      response = await workbenchFetch(`/api/workbench/tasks/${id}/output/markdown`, {
+      response = await workbenchFetch(`/api/workbench/tasks/${id}/output/${format}`, {
         headers: {}, signal: combined,
         credentials: 'omit', cache: 'no-store', redirect: 'error',
       });
@@ -249,7 +271,7 @@ export class ApiClient {
         const payload = await readJSON(response) as { error?: { code?: unknown } };
         throw new ApiError(typeof payload?.error?.code === 'string' ? payload.error.code : 'request_failed', response.status);
       }
-      if (response.headers.get('content-type')?.split(';')[0] !== 'text/markdown') throw new ApiError('invalid_response');
+      if (response.headers.get('content-type')?.split(';')[0] !== media) throw new ApiError('invalid_response');
       const reader = response.body?.getReader();
       if (!reader) throw new ApiError('invalid_response');
       const chunks: Uint8Array<ArrayBuffer>[] = []; let size = 0;
@@ -263,7 +285,7 @@ export class ApiClient {
       } finally { await reader.cancel(); reader.releaseLock(); }
       if (!this.connected) throw new ApiError('local_access_denied', 401);
       if (combined.aborted) throw combined.reason;
-      return new Blob(chunks, { type: 'text/markdown;charset=utf-8' });
+      return new Blob(chunks, { type: format === 'pdf' ? media : 'text/markdown;charset=utf-8' });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (signal?.aborted) throw signal.reason;

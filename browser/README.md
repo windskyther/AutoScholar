@@ -140,3 +140,24 @@ docker compose down
 | 报告证据不足 | 缩小目标、补充时间范围、提供项目 PDF，并核查原文。 |
 
 研究报告和引用需要人工核查。请遵守模型服务和资料来源的使用条款，不要向不受信任的模型服务提交敏感资料。
+
+
+### 接收编译后的论文 PDF
+
+打开任务详情中的「任务资源 → 文件与报告 → 论文 PDF」可上传、替换或下载。每个任务保存一份当前论文，接收文件不会调用模型或启动 LaTeX 编译。
+
+可信编译程序可以提交已生成的文件。以下路径相对于工作台 API 根路径。通过工作台代理访问时加上 `/api` 前缀，直接访问浏览器版 FastAPI 服务时使用 `/workbench/...`。
+
+| 方法和路径 | 用途 |
+| --- | --- |
+| `GET /workbench/tasks/{task_id}/output/pdf/status` | 返回 `task_id` 和 `sha256`，尚无报告时摘要为 `null`。 |
+| `POST /workbench/tasks/{task_id}/output/pdf` | 使用 multipart 表单的 `file` 字段上传未加密的 PDF，上限为 8 MiB，另受部署的文档上传上限约束。成功返回任务 ID 和文件的 SHA-256。 |
+| `GET /workbench/tasks/{task_id}/output/pdf` | 下载 `application/pdf` 附件。尚未收到文件时返回 404。 |
+
+首次上传只需 `file`。重复上传相同内容会返回相同摘要。替换时同时提交 `previous_sha256`，其值取自要替换的版本。版本冲突返回 409，接收方会保留当前论文。
+
+本机编译程序可通过现有工作台地址提交文件。以下变量分别为工作台地址（含端口，不含 `/api`）和任务 ID。访问边界与其他工作台接口一致。
+
+```powershell
+curl.exe --fail-with-body -F "file=@paper.pdf;type=application/pdf" "$env:AUTOSCHOLAR_WORKBENCH/api/workbench/tasks/$env:AUTOSCHOLAR_TASK_ID/output/pdf"
+```

@@ -310,3 +310,49 @@ async def test_markdown_export_requires_auth_visible_root_and_existing_output(
     assert result.status_code == 409 and result.json()["error"]["code"] == "task_output_unavailable"
     caps = (await client.get("/workbench/session", headers=AUTH)).json()["capabilities"]
     assert caps["task_deletion"] and caps["markdown_export"]
+
+
+async def test_compiled_pdf_receipts_and_replacement(actions: tuple[Any, ...]) -> None:
+    import hashlib
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    client: httpx.AsyncClient = actions[0]
+    path = "/workbench/tasks/goal/output/pdf"
+
+    def pdf(width: int) -> bytes:
+        writer = PdfWriter()
+        writer.add_blank_page(width=width, height=120)
+        stream = BytesIO()
+        writer.write(stream)
+        return stream.getvalue()
+
+    async def send(data: bytes, previous: str | None = None) -> httpx.Response:
+        return await client.post(
+            path,
+            headers=AUTH,
+            files={"file": ("paper.pdf", data, "application/pdf")},
+            data={"previous_sha256": previous} if previous else {},
+        )
+
+    first, second = pdf(100), pdf(101)
+    digest = hashlib.sha256(first).hexdigest()
+    assert (await client.get(path + "/status", headers=AUTH)).json()["sha256"] is None
+    assert (await client.get(path, headers=AUTH)).status_code == 404
+    assert (
+        await client.post(
+            path, headers={"Origin": "https://other.invalid"}, files={"file": ("paper.pdf", first)}
+        )
+    ).status_code in (401, 403)
+    assert (await send(b"%PDF-invalid")).status_code == 422
+    assert (await send(b"x" * (8 * 1024 * 1024 + 1))).status_code == 413
+    assert (await send(first)).json() == {"task_id": "goal", "sha256": digest}
+    assert (await send(first)).status_code == 200
+    assert (await send(second)).status_code == 409
+    assert (await client.get(path, headers=AUTH)).content == first
+    assert (await send(second, digest)).status_code == 200
+    downloaded = await client.get(path, headers=AUTH)
+    assert downloaded.headers["content-type"] == "application/pdf"
+    assert downloaded.content == second
+    assert (await client.get(path.replace("/goal/", "/keep/"), headers=AUTH)).status_code == 404

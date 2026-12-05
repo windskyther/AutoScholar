@@ -12,6 +12,7 @@ from autoscholar import __version__
 from autoscholar.agent.records import ArtifactRecord, ResolvedAgentMode, TaskStatus
 from autoscholar.agent.repository import AgentTaskRepository
 from autoscholar.api import workbench_task_links as task_links
+from autoscholar.api.report_pdf import router as pdf_router
 from autoscholar.api.routes.agent import router as agent_router
 from autoscholar.api.routes.evidence import router as evidence_router
 from autoscholar.api.routes.health import router as health_router
@@ -52,6 +53,7 @@ from autoscholar.orchestration.task_types import TASK_TYPES
 
 router = APIRouter(prefix="/workbench", tags=["workbench"])
 router.include_router(evidence_router)
+router.include_router(pdf_router)
 
 
 def store(request: Request) -> WorkbenchRepository:
@@ -92,6 +94,7 @@ async def session(request: Request) -> WorkbenchSessionResponse:
             "task_deletion": True,
             "task_links": True,
             "markdown_export": True,
+            "report_pdf": True,
             "document_max_bytes": settings.document_max_bytes,
             "document_max_pages": settings.document_max_pages,
             "budget_limits": settings.autonomous_budget.model_dump(),
