@@ -47,11 +47,11 @@ for (const [path, label, title] of [['/projects', '项目与任务', '项目'], 
     await expect.poll(state.requested).toBe(true);
     await page.waitForTimeout(200);
     await expectNoLoading(page);
-    expect(await page.getByRole('main').innerText()).toBe('');
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
     state.response.release();
     await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
     await expectNoLoading(page);
-    await expect(page.locator('.page-transition')).toHaveCSS('animation-duration', '0.9s');
+    await expect(page.locator('.page-transition')).toHaveCSS('animation-name', 'none');
   });
 }
 

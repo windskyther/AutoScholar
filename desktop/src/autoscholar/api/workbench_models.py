@@ -165,6 +165,7 @@ class WorkbenchControlRequest(BaseModel):
 
 
 class WorkbenchRecoveryRequest(WorkbenchControlRequest):
+    model_profile_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
     call_id: str = Field(min_length=1, max_length=64)
 
 

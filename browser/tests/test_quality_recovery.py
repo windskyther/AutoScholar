@@ -13,8 +13,11 @@ from sqlalchemy import select
 
 from autoscholar.agent.database_models import AgentTaskRow, TaskLinkRow
 from autoscholar.api.routes.workbench import router
+from autoscholar.core.config import Settings
 from autoscholar.core.errors import register_exception_handlers
+from autoscholar.llm.errors import LLMUnavailableError
 from autoscholar.llm.models import ConversationMessage, LLMResult, ToolChoice, ToolDefinition
+from autoscholar.llm.profiles import ModelProfileRow, ModelProfiles, current_model_profile
 from autoscholar.orchestration.durable import DurableService
 from autoscholar.orchestration.durable_models import WorkflowEventRow
 from autoscholar.research.quality import ResearchQuality
@@ -216,8 +219,9 @@ async def test_followup_recovery_is_explicit_and_checkpointed(
         await engine.dispose()
 
 
+@pytest.mark.parametrize("switch", [False, True])
 async def test_review_first_planner_call_then_continue_same_task(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, switch: bool
 ) -> None:
     provider = ScriptedProvider(research_script())
     service, engine = await research_service(tmp_path, provider)
@@ -229,7 +233,7 @@ async def test_review_first_planner_call_then_continue_same_task(
         )
 
         async def interrupted(*args: Any, **kwargs: Any) -> LLMResult:
-            raise httpx.ReadTimeout("missing planner response")
+            raise LLMUnavailableError(code="llm_connect_timeout", message="fixture")
 
         with monkeypatch.context() as patch:
             patch.setattr(provider, "generate", interrupted)
@@ -237,6 +241,7 @@ async def test_review_first_planner_call_then_continue_same_task(
         app = FastAPI()
         app.state.agent_repository = service.tasks
         app.state.durable_service = durable
+        app.state.model_profiles = ModelProfiles(service.tasks.session_factory, Settings())
         register_exception_handlers(app)
         app.include_router(router)
         async with httpx.AsyncClient(
@@ -245,13 +250,54 @@ async def test_review_first_planner_call_then_continue_same_task(
             base = f"/workbench/tasks/{task_id}"
             state = (await client.get(base + "/controls")).json()
             assert state["recovery"]["phase"] == "planner" and state["recovery"]["can_retry"]
+            assert state["recovery"]["model_error"] == "llm_connect_timeout"
             expected = {"expected": state["expected"]}
             receipt = await client.post(base + "/recovery/reconcile", json=expected)
             assert receipt.json()["status"] == "recovery_required"
             assert not provider.calls
             payload = expected | {"call_id": state["recovery"]["call_id"]}
+            alternate = "11111111-1111-4111-8111-111111111111"
+            if switch:
+                payload["model_profile_id"] = alternate
+                unavailable = await client.post(base + "/recovery/retry", json=payload)
+                assert unavailable.status_code == 422
+                async with service.tasks.session_factory.begin() as session:
+                    session.add(
+                        ModelProfileRow(
+                            id=alternate,
+                            name="Backup",
+                            model="backup-model",
+                            enabled=True,
+                            base_url="https://fixture.invalid",
+                            compatibility_profile="auto",
+                            encrypted_key="unused",
+                        )
+                    )
+
+                async def offline(*args: Any, **kwargs: Any) -> httpx.Response:
+                    raise httpx.ConnectTimeout("offline")
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(httpx.AsyncClient, "head", offline)
+                    denied = await client.post(base + "/recovery/retry", json=payload)
+                assert denied.json()["error"]["code"] == "model_connection_unreachable"
+                assert (await client.get(base + "/controls")).json() == state
+                assert not provider.calls
+
+                async def reachable(*args: Any, **kwargs: Any) -> httpx.Response:
+                    return httpx.Response(405)
+
+                monkeypatch.setattr(httpx.AsyncClient, "head", reachable)
+                original = provider.generate
+
+                async def assert_selected(*args: Any, **kwargs: Any) -> LLMResult:
+                    assert current_model_profile.get() == alternate
+                    return await original(*args, **kwargs)
+
+                monkeypatch.setattr(provider, "generate", assert_selected)
             assert (await client.post(base + "/recovery/retry", json=payload)).json() == {
-                "task_id": task_id, "status": "queued"
+                "task_id": task_id,
+                "status": "queued",
             }
             assert (await client.post(base + "/recovery/retry", json=payload)).status_code == 409
         for _ in range(30):

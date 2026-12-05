@@ -2,12 +2,10 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Form, Input, Popconfirm, Select, Typography } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, desktopModelCache } from './api';
-import { usePageReady } from './page-transition';
 
 declare global { interface Window { __autoscholarSession?: string } }
 
 export default function DesktopSettings() {
-  usePageReady(true);
   const [current, setCurrent] = useState('');
   const [missing, setMissing] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);

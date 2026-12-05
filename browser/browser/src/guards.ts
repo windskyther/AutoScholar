@@ -152,6 +152,8 @@ export function isControlState(value: unknown): value is ControlState {
     || !string(recovery.call_id) || recovery.call_id.length < 1 || recovery.call_id.length > 64
     || value.expected.checkpoint_sequence !== recovery.checkpoint_sequence
     || !string(recovery.phase) || !['screen', 'refine', 'write', 'revise', 'check', 'planner', 'replanner', 'reviewer', 'writer'].includes(recovery.phase)
+    || (recovery.model_error != null && !string(recovery.model_error))
+    || (recovery.model_profile_name != null && !string(recovery.model_profile_name))
     || typeof recovery.can_retry !== 'boolean' || typeof recovery.has_draft !== 'boolean'
     || ![recovery.completed_steps, recovery.remaining_model_calls, recovery.remaining_tokens, recovery.remaining_seconds].every(integer))) return false;
   const allowed = { pause: ['queued', 'running'], resume: ['paused'],

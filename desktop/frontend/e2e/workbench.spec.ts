@@ -207,9 +207,14 @@ for (const [phase, label] of [['planner', '规划任务'], ['screen', '资料初
 test(`an interrupted ${phase} call requires explicit authorization to retry`, async ({ page }) => {
   await mockAPI(page);
   await page.route('**/api/workbench/session', route => route.fulfill({
-    json: { ...session, capabilities: { ...session.capabilities, task_controls: true } },
+    json: { ...session, capabilities: { ...session.capabilities, task_controls: true, model_management: true } },
   }));
   const expected = { status: 'recovery_required', checkpoint_sequence: 6, event_sequence: 17 };
+  const backupId = '11111111-1111-4111-8111-111111111111';
+  await page.route('**/api/workbench/models', route => route.fulfill({ json: { items: [{
+    id: backupId, name: '备用服务', model: 'backup', compatibility_profile: 'auto', base_url: 'https://fixture.invalid',
+    created_at: '2026-10-01', enabled: true,
+  }] } }));
   let submissions = 0;
   await page.route('**/api/workbench/tasks/task-a/controls', route => route.fulfill({ json: submissions ? {
     task_id: 'task-a', status: 'queued', actions: ['pause', 'cancel'],
@@ -217,14 +222,17 @@ test(`an interrupted ${phase} call requires explicit authorization to retry`, as
   } : {
     task_id: 'task-a', status: 'recovery_required', expected, actions: ['cancel'],
     recovery: { phase, call_id: 'uncertain-call', checkpoint_sequence: 6, completed_steps: 1,
-      has_draft: true, remaining_model_calls: 12, remaining_tokens: 48000, remaining_seconds: 123, can_retry: true },
+      model_error: 'llm_connect_timeout', has_draft: true, remaining_model_calls: 12, remaining_tokens: 48000, remaining_seconds: 123, can_retry: true },
   } }));
   await page.route('**/api/workbench/tasks/task-a/approvals?*', route => route.fulfill({
     json: { task_id: 'task-a', items: [], total: 0, limit: 20, offset: 0 },
   }));
   await page.route('**/api/workbench/tasks/task-a/recovery/retry', route => {
     expect(route.request().method()).toBe('POST');
-    expect(route.request().postDataJSON()).toEqual({ expected, call_id: 'uncertain-call' });
+    if (phase === 'planner' && !route.request().postDataJSON().model_profile_id) {
+      return route.fulfill({ status: 422, json: { error: { code: 'model_connection_unreachable' } } });
+    }
+    expect(route.request().postDataJSON()).toEqual({ expected, call_id: 'uncertain-call', ...(phase === 'planner' ? { model_profile_id: backupId } : {}) });
     submissions += 1;
     return route.fulfill({ json: { task_id: 'task-a', status: 'queued' } });
   });
@@ -232,12 +240,20 @@ test(`an interrupted ${phase} call requires explicit authorization to retry`, as
   await page.getByRole('button', { name: '审查并继续任务' }).click();
   const dialog = page.getByRole('dialog', { name: '审查并继续任务' });
   await expect(dialog.getByText('重新调用模型可能重复计费')).toBeVisible();
+  await expect(dialog.getByText('连接模型服务超时，请检查网络或选择其他模型连接')).toBeVisible();
   await expect(dialog.getByText(label, { exact: true })).toBeVisible();
   await expect(dialog.getByText('剩余预算', { exact: true })).toBeVisible();
   expect(submissions).toBe(0);
   await dialog.getByRole('button', { name: '关闭并刷新' }).click();
   expect(submissions).toBe(0);
   await page.getByRole('button', { name: '审查并继续任务' }).click();
+  if (phase === 'planner') {
+    await dialog.getByRole('button', { name: '授权重新执行并继续' }).click();
+    await expect(dialog.getByText(/无法连接模型服务/)).toBeVisible();
+    expect(submissions).toBe(0);
+    await dialog.getByRole('combobox', { name: '继续任务使用的模型' }).click();
+    await page.getByText('备用服务 · backup', { exact: true }).click();
+  }
   await dialog.getByRole('button', { name: '授权重新执行并继续' }).click();
   await expect(page.getByText('已授权重试，原任务已重新排队。')).toBeVisible();
   expect(submissions).toBe(1);

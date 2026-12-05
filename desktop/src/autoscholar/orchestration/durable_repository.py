@@ -67,6 +67,8 @@ class QualityRecovery:
     remaining_tokens: int
     remaining_seconds: int
     can_retry: bool
+    model_profile_name: str | None
+    model_error: str | None
 
 
 def quality_recovery(
@@ -96,6 +98,8 @@ def quality_recovery(
     seconds = max(0, int(limits.wall_seconds - job.active_seconds))
     return QualityRecovery(
         phase=phase,
+        model_profile_name=snapshot.model_profile_name,
+        model_error=snapshot.model_error,
         call_id=next(iter(job.pending_calls)),
         checkpoint_sequence=job.checkpoint_sequence,
         completed_steps=sum(
@@ -245,22 +249,7 @@ class DurableRepository:
                         message="Select project documents",
                     )
             if snapshot.model_profile_id:
-                profile = await session.scalar(
-                    select(ModelProfileRow)
-                    .where(
-                        ModelProfileRow.id == snapshot.model_profile_id,
-                        ModelProfileRow.enabled.is_(True),
-                    )
-                    .with_for_update()
-                )
-                if profile is None:
-                    raise AppError(
-                        status_code=422,
-                        code="model_profile_unavailable",
-                        message="Selected model is missing or disabled",
-                    )
-                snapshot.model_profile_name = profile.name
-                snapshot.model_name = profile.model
+                await self.bind_model(session, snapshot, snapshot.model_profile_id)
             if snapshot.project_id:
                 project = await session.scalar(
                     select(ProjectRow)
@@ -441,8 +430,33 @@ class DurableRepository:
             raise conflict("checkpoint_integrity_failed", "Checkpoint task mismatch")
         return snapshot
 
+    @staticmethod
+    async def bind_model(session: AsyncSession, snapshot: Snapshot, profile_id: str) -> None:
+        profile = await session.scalar(
+            select(ModelProfileRow)
+            .where(
+                ModelProfileRow.id == profile_id,
+                ModelProfileRow.enabled.is_(True),
+            )
+            .with_for_update()
+        )
+        if profile is None:
+            raise AppError(
+                status_code=422,
+                code="model_profile_unavailable",
+                message="Selected model is missing or disabled",
+            )
+        snapshot.model_profile_name = profile.name
+        snapshot.model_name = profile.model
+        snapshot.model_profile_id = profile_id
+
     async def retry_quality_call(
-        self, task_id: str, expected: ExpectedWorkflowState, call_id: str, ceiling: BudgetLimits
+        self,
+        task_id: str,
+        expected: ExpectedWorkflowState,
+        call_id: str,
+        ceiling: BudgetLimits,
+        model_profile_id: str | None = None,
     ) -> str:
         async with self.sessions() as session:
             job = await self.locked(session, task_id)
@@ -453,6 +467,14 @@ class DurableRepository:
                 raise conflict("workflow_state_conflict", "This call cannot be retried")
             if not recovery.can_retry:
                 raise conflict("autonomous_budget_exceeded", "Insufficient remaining budget")
+            if model_profile_id is not None and model_profile_id != snapshot.model_profile_id:
+                # Provider-specific report turns cannot serve as a prefix on another connection.
+                snapshot.report_history = None
+                if snapshot.report_continuation:
+                    snapshot.report_continuation.history = None
+                await self.bind_model(session, snapshot, model_profile_id)
+                snapshot.model_error = None
+                self.checkpoint(session, job, snapshot)
             # Keep the original call journal and accounted usage. Clear the in-flight
             # markers only for this authorized call, in the same transaction as requeue.
             job.pending_calls = {}
@@ -466,6 +488,7 @@ class DurableRepository:
                 call_id=call_id,
                 checkpoint_sequence=job.checkpoint_sequence,
                 phase=recovery.phase,
+                model_profile_id=snapshot.model_profile_id,
             )
             await session.commit()
             return job.status
@@ -695,6 +718,15 @@ class DurableRepository:
             if row.status == "cancel_requested":
                 status = "cancelled"
             elif row.pending_calls and status not in {"cancelled", "budget_exceeded"}:
+                if list(row.pending_calls.values()) == ["llm"] and error_code in {
+                    "llm_connect_timeout",
+                    "llm_timeout",
+                    "llm_unavailable",
+                    "llm_rate_limited",
+                    "llm_authentication_failed",
+                    "llm_upstream_error",
+                }:
+                    snapshot.model_error = error_code
                 status, error_code = "recovery_required", "external_result_uncertain"
             elif row.status == "pause_requested" and status == "queued":
                 status = "paused"

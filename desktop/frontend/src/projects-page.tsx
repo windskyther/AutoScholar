@@ -7,7 +7,6 @@ import { useConnection } from './connection';
 import { dateLabel, QueryError } from './components';
 import CreateProject from './create-project';
 import DeleteProject from './delete-project';
-import { usePageReady } from './page-transition';
 import { projectDestination, readResearchEntry, researchEntryLabels } from './research-entry';
 import { SNAPSHOT_REFRESH_MS } from './snapshot-refresh';
 
@@ -22,7 +21,6 @@ export default function ProjectsPage() {
   const [page, setPage] = useState(1);
   const query = useQuery({ queryKey: ['projects', page], queryFn: ({ signal }) => api!.projects(page, signal),
     refetchInterval: SNAPSHOT_REFRESH_MS });
-  usePageReady(!query.isPending);
   return <div className="projects-overview">
     <div className="projects-intro">
       <div><h1>{entry ? `${researchEntryLabels[entry]} · 选择项目` : '项目'}</h1></div>

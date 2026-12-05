@@ -5,7 +5,6 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useConnection } from './connection';
 import { Metric, PageHeading, QueryError } from './components';
 import type { UsageCounts, UsageDay, UsageGroup } from './usage-types';
-import { usePageReady } from './page-transition';
 import { SNAPSHOT_REFRESH_MS } from './snapshot-refresh';
 import WorkbenchTable from './workbench-table';
 
@@ -53,7 +52,6 @@ export default function UsagePage() {
   const query = useQuery({ queryKey: ['usage', groupBy, days, apiId, model],
     queryFn: ({ signal }) => api!.usage(groupBy, days, apiId, model, signal),
     placeholderData: keepPreviousData, refetchInterval: SNAPSHOT_REFRESH_MS });
-  usePageReady(!query.isPending);
   const data = query.data;
   const maximum = Math.max(1, ...(data?.groups.map((item) => item[metric]) ?? []));
   return <>

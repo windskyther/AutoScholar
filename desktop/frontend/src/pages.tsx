@@ -3,8 +3,9 @@ import { Alert, Breadcrumb, Button, Descriptions, Empty, Input, Select, Space, T
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError } from './api';
+import PendingPage from './page-transition';
 import { useConnection } from './connection';
-import { dateLabel, Metric, PageHeading, QueryError, Status, statusLabels } from './components';
+import { dateLabel, failureLabel, Metric, PageHeading, QueryError, Status, statusLabels } from './components';
 import type { Task, TaskStatus } from './types';
 import Documents from './documents';
 import { useSubmission } from './task-submission';
@@ -16,32 +17,10 @@ import DeleteTask from './delete-task';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import ExportMarkdown from './export-markdown';
-import { usePageReady } from './page-transition';
 import { readResearchEntry } from './research-entry';
 import { ACTIVE_TASK_REFRESH_MS, DOCUMENT_PROCESSING_REFRESH_MS, isActiveTask, SNAPSHOT_REFRESH_MS } from './snapshot-refresh';
 import WorkbenchTable from './workbench-table';
 import TaskConnections from './task-connections';
-
-function failureLabel(code: string | null | undefined): string {
-  const labels: Record<string, string> = {
-    llm_timeout: '模型服务响应超时',
-    llm_unavailable: '模型服务连接失败',
-    llm_rate_limited: '模型服务限流',
-    llm_invalid_tool_call: '模型返回的工具参数未通过校验',
-    tavily_unavailable: 'Tavily 检索连接失败或超时',
-    tavily_authentication_failed: 'Tavily 密钥验证失败',
-    tavily_upstream_error: 'Tavily 检索服务暂时不可用',
-    operation_uncertain: '上一次调用结果待核对，后续步骤已停止',
-    dependency_failed: '前置步骤未完成，本步骤未执行',
-    knowledge_base_not_ready: '没有可用的项目 PDF',
-    source_quote_unverified: '原文引用未通过来源核验',
-    research_quality_unverified: '资料审查未通过，请核对筛选记录和草稿',
-    project_evidence_revoked: '采用的项目证据已被移除或来源改变，请核对后重新提交',
-    project_evidence_expired: '采用的资料已超过复核期限，请重新提交研究以核验来源',
-    external_result_uncertain: '有调用结果待核对',
-  };
-  return code ? (labels[code] ?? '执行失败，请查看任务记录') : '—';
-}
 
 export function ProjectPage() {
   const projectId = useParams().projectId!;
@@ -65,7 +44,6 @@ export function ProjectPage() {
     queryFn: ({ signal }) => api!.documentReadiness(projectId, signal), enabled: documentEntry && project.isSuccess,
     refetchInterval: query => query.state.data?.processing ? DOCUMENT_PROCESSING_REFRESH_MS : SNAPSHOT_REFRESH_MS });
   const pageReady = !project.isPending && (!project.isSuccess || !tasks.isPending);
-  usePageReady(pageReady);
   const openSelectedResearch = useCallback(() => {
     if (!kind || !project.data || pending || !canCreate) return;
     openProject(project.data, kind);
@@ -95,7 +73,7 @@ export function ProjectPage() {
     openSelectedResearch();
   }, [kind, project.data, pageReady, pending, location.key, documentEntry, documents.isPending,
     documents.isFetching, documents.isSuccess, documents.data, canCreate, openSelectedResearch]);
-  if (project.isPending) return null;
+  if (project.isPending) return <PendingPage />;
   if (project.isError) return <QueryError error={project.error} retry={() => void project.refetch()} />;
   return <>
     <Breadcrumb items={[{ title: <Link to="/projects">项目</Link> }, { title: project.data.name }]} />
@@ -162,8 +140,7 @@ export function TaskPage() {
       return state.data?.task.goal_tokens?.active || (status && isActiveTask(status))
         ? ACTIVE_TASK_REFRESH_MS : SNAPSHOT_REFRESH_MS;
     } });
-  usePageReady(!query.isPending);
-  if (query.isPending) return null;
+  if (query.isPending) return <PendingPage />;
   if (!query.data || (query.error instanceof ApiError && query.error.status === 404)) {
     return <QueryError error={query.error} retry={() => void query.refetch()} />;
   }

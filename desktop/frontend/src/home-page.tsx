@@ -1,7 +1,6 @@
 import { ArrowRightOutlined, BookOutlined, BranchesOutlined, DatabaseOutlined,
   ExperimentOutlined, FilePdfOutlined, FileSearchOutlined } from '@ant-design/icons';
 import { Link } from 'react-router-dom';
-import { usePageReady } from './page-transition';
 import { researchEntryLabels } from './research-entry';
 
 const researchModes = [
@@ -14,7 +13,6 @@ const researchModes = [
 ] as const;
 
 export default function HomePage() {
-  usePageReady(true);
   return <div className="home-page">
     <section className="home-intro" aria-labelledby="home-title">
       <div className="home-constellation" aria-hidden="true">{researchModes.map(({ entry, icon: Icon, tone }) =>

@@ -41,6 +41,7 @@ export async function desktopModelCache(method: 'GET' | 'DELETE', signal?: Abort
 
 const messages: Record<string, string> = {
   model_profile_not_found: '模型配置不存在，请刷新模型列表。',
+  model_connection_unreachable: '无法连接模型服务。请检查网络或选择其他模型连接，任务仍保存在当前检查点。',
   model_profile_unavailable: '所选模型已停用或不存在，请重新选择。',
   model_selection_required: '请先在模型管理中添加并选择模型。',
   task_type_removed: '旧实验任务类型已移除，请选择当前支持的任务类型。',
@@ -449,13 +450,13 @@ export class ApiClient {
       (value): value is ControlReceipt => isControlReceipt(value) && value.task_id === id
         && ['queued', 'recovery_required'].includes(value.status), { expected });
   }
-  async retryQualityCall(id: string, callId: string, expected: ExpectedState): Promise<ControlReceipt> {
+  async retryQualityCall(id: string, callId: string, expected: ExpectedState, modelProfileId?: string): Promise<ControlReceipt> {
     if (!isExpectedState(expected) || expected.status !== 'recovery_required' || !callId || callId.length > 64) {
       throw new ApiError('request_validation_error', 422);
     }
     return this.write(`/tasks/${encodeURIComponent(id)}/recovery/retry`,
       (value): value is ControlReceipt => isControlReceipt(value) && value.task_id === id && value.status === 'queued',
-      { expected, call_id: callId });
+      { expected, call_id: callId, model_profile_id: modelProfileId });
   }
   async decideApproval(id: string, approvalId: string, decision: ApprovalDecision): Promise<ControlReceipt> {
     if (!isExpectedState(decision.expected) || !['approve', 'reject', 'modify'].includes(decision.action)

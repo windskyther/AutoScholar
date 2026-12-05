@@ -1,17 +1,12 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
+import { PageHeading } from './components';
 
-const PageReady = createContext<(() => void) | null>(null);
-
-export function usePageReady(ready: boolean) {
-  const reveal = useContext(PageReady);
-  useLayoutEffect(() => { if (ready) reveal?.(); }, [ready, reveal]);
-}
-
-export default function PageTransition({ children }: { children: ReactNode }) {
-  const [ready, setReady] = useState(false);
-  const reveal = useCallback(() => setReady(true), []);
-  return <PageReady.Provider value={reveal}>
-    <div className={ready ? 'page-transition' : undefined} hidden={!ready}>{children}</div>
-  </PageReady.Provider>;
+export default function PendingPage() {
+  const { pathname } = useLocation();
+  const titles: Record<string, string> = {
+    '/': 'AutoScholar', '/models': '模型管理', '/projects': '项目', '/usage': '用量统计', '/settings': '设置',
+  };
+  const title = titles[pathname] ?? (pathname.includes('/tasks/') ? '任务详情'
+    : pathname.endsWith('/evidence') ? '项目证据库' : '项目详情');
+  return <section aria-busy="true"><PageHeading title={title} /></section>;
 }

@@ -499,6 +499,7 @@ class WorkbenchRepository:
                     results.get(job.active.get("step_id"), {}) if isinstance(results, dict) else {}
                 )
                 cause = active_result.get("error_code") if isinstance(active_result, dict) else None
+                cause = cause or payload.get("model_error")
                 quality = payload.get("quality", {})
                 if not isinstance(quality, dict):
                     quality = {}

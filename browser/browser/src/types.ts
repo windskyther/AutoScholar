@@ -103,6 +103,8 @@ export interface QualityRecovery {
   checkpoint_sequence: number;
   completed_steps: number;
   has_draft: boolean;
+  model_error?: string | null;
+  model_profile_name?: string | null;
   remaining_model_calls: number;
   remaining_tokens: number;
   remaining_seconds: number;

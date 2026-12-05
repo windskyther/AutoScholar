@@ -128,6 +128,34 @@ class ModelProfiles:
         self.usage = UsageStore(sessions)
         self.lock = asyncio.Lock()
 
+    async def check_recovery_connection(self, profile_id: str) -> None:
+        async with self.sessions() as session:
+            url = await session.scalar(
+                select(ModelProfileRow.base_url).where(
+                    ModelProfileRow.id == profile_id, ModelProfileRow.enabled.is_(True)
+                )
+            )
+        if url is None:
+            raise AppError(
+                status_code=422,
+                code="model_profile_unavailable",
+                message="Selected model is missing or disabled",
+            )
+        # Test the same HTTP/proxy route without credentials or a model request.
+        # Any HTTP status (including 401/405) establishes reachability.
+        async with httpx.AsyncClient(follow_redirects=False, timeout=5) as client:
+            try:
+                await client.head(url)
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError) as exc:
+                raise AppError(
+                    status_code=422,
+                    code="model_connection_unreachable",
+                    message="Cannot connect to the selected model service",
+                ) from exc
+            except httpx.TransportError:
+                # A server may not implement HEAD. Only a connection failure blocks retry.
+                pass
+
     def cipher(self) -> Fernet:
         token = self.settings.model_encryption_key
         if not token:

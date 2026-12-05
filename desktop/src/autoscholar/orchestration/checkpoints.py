@@ -50,6 +50,7 @@ class Snapshot(BaseModel):
     model_profile_id: str | None = None
     model_profile_name: str | None = None
     model_name: str | None = None
+    model_error: str | None = None
     document_ids: list[str] | None = None
     retrieval_mode: RetrievalMode = "hybrid_rerank"
     research_sources: list[ResearchSource] = Field(default_factory=default_sources)
@@ -124,5 +125,6 @@ class Snapshot(BaseModel):
             "report_history",
         ):
             values[name] = getattr(run, name)
+        values["model_error"] = None
         values["stage"] = stage
         return Snapshot.model_validate(values)

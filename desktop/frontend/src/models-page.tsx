@@ -5,7 +5,6 @@ import { useConnection } from './connection';
 import { errorMessage, isWriteUncertain } from './api';
 import { dateLabel, PageHeading, QueryError, StatusBadge } from './components';
 import type { ModelProfile, ModelProfileInput } from './model-types';
-import { usePageReady } from './page-transition';
 import { SNAPSHOT_REFRESH_MS } from './snapshot-refresh';
 import WorkbenchTable from './workbench-table';
 
@@ -16,7 +15,6 @@ export default function ModelsPage() {
   const cache = useQueryClient();
   const catalog = useQuery({ queryKey: ['models'], queryFn: ({ signal }) => api!.models(signal),
     refetchInterval: SNAPSHOT_REFRESH_MS });
-  usePageReady(!catalog.isPending);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);

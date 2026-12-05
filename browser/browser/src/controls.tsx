@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Empty, Form, Input, Modal, Space, Table, Tag } from 'antd';
+import { Alert, Button, Descriptions, Empty, Form, Input, Modal, Select, Space, Table, Tag } from 'antd';
 import NumberSlider from './number-slider';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, errorMessage, isWriteUncertain } from './api';
 import { useConnection } from './connection';
-import { dateLabel, QueryError, Status } from './components';
+import { dateLabel, failureLabel, QueryError, Status } from './components';
 import { isActiveTask } from './snapshot-refresh';
 import type { Approval, ApprovalAction, ControlAction, ExpectedState, ExperimentSpecification, QualityRecovery } from './types';
 
@@ -21,10 +21,10 @@ type Dialog = { expected: ExpectedState } & (
   | { kind: 'recovery'; action: 'retry'; recovery: QualityRecovery }
   | { kind: 'approval'; action: ApprovalAction | 'view'; approval: Approval }
 );
-type Values = ExperimentSpecification & { reason: string };
+type Values = ExperimentSpecification & { reason: string; model_profile_id?: string };
 
 export default function Controls({ taskId, projectId }: { taskId: string; projectId: string }) {
-  const { api } = useConnection(); const cache = useQueryClient();
+  const { api, session } = useConnection(); const cache = useQueryClient();
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,6 +39,8 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
   const approvals = useQuery({ queryKey: ['approvals', taskId, page], queryFn: ({ signal }) => api!.approvals(taskId, page, signal),
     enabled: !!controls.data?.expected,
     refetchInterval: controls.data?.status === 'awaiting_approval' ? 3000 : false });
+  const canSelectModel = dialog?.kind === 'recovery' && !!session?.capabilities.model_management;
+  const models = useQuery({ queryKey: ['models'], queryFn: ({ signal }) => api!.models(signal), enabled: canSelectModel });
   const uncertain = isWriteUncertain(error);
   const stale = dialog && (controls.isError || !controls.data?.expected
     || JSON.stringify(dialog.expected) !== JSON.stringify(controls.data.expected)
@@ -82,7 +84,7 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
         }
         return;
       }
-      if (pending.kind === 'recovery') await api.retryQualityCall(taskId, pending.recovery.call_id, pending.expected);
+      if (pending.kind === 'recovery') await api.retryQualityCall(taskId, pending.recovery.call_id, pending.expected, values.model_profile_id);
       else if (pending.kind === 'control') await api.controlTask(taskId, pending.action, pending.expected);
       else {
         if (pending.action === 'view') return;
@@ -108,7 +110,11 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
             : '取消请求已保存。正在执行的单元可能先收尾，已产生费用不能撤销。');
       setDialog(null); refresh();
     } catch (failure) {
-      if (mounted.current && api.connected) { setError(failure); setDialog(null); refresh(); }
+      if (mounted.current && api.connected) {
+        setError(failure);
+        if (pending.kind === 'recovery' && failure instanceof ApiError && failure.code === 'model_connection_unreachable') return;
+        setDialog(null); refresh();
+      }
     } finally { inFlight.current = false; if (mounted.current) setBusy(false); }
   }
   async function inspect() {
@@ -127,7 +133,7 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
     {contextHolder}
     <div className="section-heading"><h2>任务控制与审批</h2><Button onClick={refresh}>刷新控制状态</Button></div>
     {notice && <Alert type="success" showIcon title={notice} />}
-    {error !== null && <Alert type="error" showIcon title={errorMessage(error)}
+    {error !== null && !dialog && <Alert type="error" showIcon title={errorMessage(error)}
       description={uncertain ? '写入结果未确认，已锁定变更操作。请核查最新任务及审批记录后手动解锁；不会自动重发。' : '未自动重试，请刷新后重新选择操作。'}
       action={uncertain ? <Button disabled={busy} aria-busy={busy} onClick={() => void inspect()}>核查并解锁</Button> : undefined} />}
     {controls.isPending ? null : controls.isError ? <QueryError error={controls.error} retry={refresh} />
@@ -172,9 +178,12 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
       {dialog && <>
         {stale && <Alert type="warning" title="状态或有效期已变化，请关闭窗口并刷新后重新审阅。" />}
         {dialog.kind === 'receipts' ? <p>将核对检查点 {dialog.expected.checkpoint_sequence} 和已保存的执行回执。核验通过后，原任务会继续执行，后续步骤可能产生费用。</p> : dialog.kind === 'recovery' ? <>
+          {error !== null && <Alert type="error" showIcon title={errorMessage(error)} />}
           <Alert type="warning" showIcon title="重新调用模型可能重复计费"
             description="确认后将从保存的检查点重新执行下方步骤，并在通过后继续任务。现有任务、已有结果和已记录的用量会保留。" />
           <Descriptions size="small" bordered column={{ xs: 1, sm: 2 }} items={[
+            { key: 'cause', label: '上次调用', children: dialog.recovery.model_error
+              ? failureLabel(dialog.recovery.model_error) : '未收到可用的模型结果，具体原因未记录' },
             { key: 'phase', label: '重跑步骤', children: qualityPhases[dialog.recovery.phase] },
             { key: 'checkpoint', label: '检查点', children: dialog.recovery.checkpoint_sequence },
             { key: 'completed', label: '已保存成果', children: `${dialog.recovery.completed_steps} 个研究步骤${dialog.recovery.has_draft ? '和报告草稿' : ''}` },
@@ -199,6 +208,14 @@ export default function Controls({ taskId, projectId }: { taskId: string; projec
             onClick={() => setDialog({ ...dialog, action })}>{decisionLabels[action]}</Button>)}</Space>
         </>}
         <Form form={form} layout="vertical" disabled={busy} onFinish={(values) => void submit(values)}>
+          {canSelectModel && dialog.kind === 'recovery' && <>
+            <Form.Item name="model_profile_id" label="继续任务使用的模型" extra="当前连接不可用时，可在「模型管理」添加连接，再回到这里选择。">
+              <Select allowClear placeholder={dialog.recovery.model_profile_name ?? '沿用原任务的模型'} options={
+                models.data?.items.filter(model => model.enabled).map(model => ({ value: model.id, label: model.name + ' · ' + model.model }))
+              } />
+            </Form.Item>
+            {models.isError && <QueryError error={models.error} retry={() => void models.refetch()} />}
+          </>}
           {dialog.kind === 'approval' && <>
             {dialog.action === 'modify' && <div className="budget-grid">
               <Form.Item name="name" label="实验名称" rules={[{ required: true, pattern: /^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}$/ }]}><Input maxLength={200} /></Form.Item>

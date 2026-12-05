@@ -58,7 +58,9 @@ class OpenAICompatibleProvider:
         self._client = AsyncOpenAI(
             api_key=settings.llm_api_key.get_secret_value(),
             base_url=settings.llm_base_url,
-            timeout=settings.llm_timeout_seconds,
+            timeout=httpx.Timeout(
+                settings.llm_timeout_seconds, connect=min(10.0, settings.llm_timeout_seconds)
+            ),
             max_retries=0,
             http_client=http_client,
         )
@@ -128,6 +130,10 @@ class OpenAICompatibleProvider:
                 message="The language model provider is rate limited",
             ) from exc
         except APITimeoutError as exc:
+            if isinstance(exc.__cause__, httpx.ConnectTimeout):
+                raise LLMUnavailableError(
+                    code="llm_connect_timeout", message="Connection to the model provider timed out"
+                ) from exc
             raise LLMUnavailableError(
                 code="llm_timeout",
                 message="The language model provider timed out",

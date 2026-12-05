@@ -180,10 +180,22 @@ async def reconcile_task_recovery(
 async def retry_task_recovery(
     task_id: str, payload: WorkbenchRecoveryRequest, request: Request
 ) -> dict[str, str]:
-    await store(request).controls(task_id)
+    state = await store(request).controls(task_id)
+    if state.status != "recovery_required" or state.expected != payload.expected:
+        raise AppError(status_code=409, code="workbench_state_stale", message="Task state changed")
     service = workflow_service(request)
+    snapshot, job = await service.repository.snapshot(task_id)
+    recovery = quality_recovery(snapshot, job, service.service.limits)
+    profile_id = payload.model_profile_id or snapshot.model_profile_id
+    if profile_id and recovery and recovery.call_id == payload.call_id and recovery.can_retry:
+        await models(request).check_recovery_connection(profile_id)
+    # Revalidate the checkpoint under lock after the network check.
     status = await service.repository.retry_quality_call(
-        task_id, payload.expected.guard(), payload.call_id, service.service.limits
+        task_id,
+        payload.expected.guard(),
+        payload.call_id,
+        service.service.limits,
+        payload.model_profile_id,
     )
     return {"task_id": task_id, "status": status}
 

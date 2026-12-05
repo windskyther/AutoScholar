@@ -138,17 +138,8 @@ test('usage failures offer a manual reload without any model request', async ({ 
   expect(await page.locator('body').innerText()).not.toContain('ff0cf6b9-e4cd-4d78-8aa4-5b864c2019c6');
 });
 
-test('a first visit waits for both lazy code and data before animating the actual page', async ({ page }) => {
+test('a first visit keeps the destination visible while code and data load', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.addInitScript(() => {
-    const entries: { path: string; heading: string | null }[] = [];
-    (window as unknown as { entries: typeof entries }).entries = entries;
-    document.addEventListener('animationstart', (event) => {
-      if (event.animationName === 'page-enter') entries.push({ path: location.pathname,
-        heading: (event.target as Element).querySelector('h1')?.textContent ?? null });
-    });
-  });
-  const entries = () => page.evaluate(() => (window as unknown as { entries: { path: string; heading: string | null }[] }).entries);
   let releaseCode!: () => void; let releaseData!: () => void;
   let codeRequested = false; let dataRequested = false;
   const code = new Promise<void>((resolve) => { releaseCode = resolve; });
@@ -161,36 +152,30 @@ test('a first visit waits for both lazy code and data before animating the actua
   await page.getByRole('link', { name: '用量统计', exact: true }).click();
   await expect.poll(() => codeRequested).toBe(true);
   await expect(page.locator('.loading, .ant-spin-spinning, .anticon-loading, .anticon-spin')).toHaveCount(0);
-  await expect.poll(() => page.getByRole('main').innerText()).toBe('');
+  await expect(page.getByRole('heading', { name: '用量统计' })).toBeVisible();
   await page.waitForTimeout(250);
-  expect((await entries()).filter((entry) => entry.path === '/usage')).toHaveLength(0);
   releaseCode();
   await expect.poll(() => dataRequested).toBe(true);
   await expect(page.locator('.loading, .ant-spin-spinning, .anticon-loading, .anticon-spin')).toHaveCount(0);
   await expect(page.getByText('正在读取数据', { exact: true })).toHaveCount(0);
   await page.waitForTimeout(250);
-  await expect(page.locator('.page-transition')).toHaveCount(0);
-  expect((await entries()).filter((entry) => entry.path === '/usage')).toHaveLength(0);
+  await expect(page.getByRole('heading', { name: '用量统计' })).toBeVisible();
   releaseData();
   await expect(page.getByTestId('usage-totals')).toBeVisible();
-  await expect.poll(async () => (await entries()).filter((entry) => entry.path === '/usage')).toEqual([{ path: '/usage', heading: '用量统计' }]);
   await page.getByText('按模型', { exact: true }).click();
   await expect(page.getByRole('heading', { name: '模型用量分布' })).toBeVisible();
-  expect((await entries()).filter((entry) => entry.path === '/usage')).toHaveLength(1);
   await page.reload();
   await expect(page.getByTestId('usage-totals')).toBeVisible();
-  await expect.poll(async () => (await entries()).filter((entry) => entry.path === '/usage')).toEqual([{ path: '/usage', heading: '用量统计' }]);
 });
 
-test('route entry is brief, filters do not remount it, and reduced motion disables it', async ({ page }) => {
+test('route content stays visible during entry and filter changes', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await fixture(page);
   await page.goto('/projects');
   await page.getByRole('link', { name: '用量统计', exact: true }).click();
   await expect(page.getByTestId('usage-totals')).toBeVisible();
   const frame = page.locator('.page-transition');
-  await expect(frame).toHaveCSS('animation-name', 'page-enter');
-  await expect(frame).toHaveCSS('animation-duration', '0.9s');
+  await expect(frame).toHaveCSS('animation-name', 'none');
   const sameFrame = await frame.elementHandle();
   await page.getByText('按模型', { exact: true }).click();
   await expect(page.getByRole('heading', { name: '模型用量分布' })).toBeVisible();

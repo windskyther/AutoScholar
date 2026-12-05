@@ -68,16 +68,32 @@ async def test_openai_compatible_provider_returns_text_and_usage() -> None:
 
 
 @pytest.mark.asyncio
-async def test_provider_maps_connection_failures() -> None:
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (httpx.ConnectError, "llm_unavailable"),
+        (httpx.ConnectTimeout, "llm_connect_timeout"),
+        (httpx.ReadTimeout, "llm_timeout"),
+    ],
+)
+async def test_provider_maps_connection_failures(
+    error: type[httpx.RequestError], code: str
+) -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("offline", request=request)
+        assert request.extensions["timeout"] == {
+            "connect": 10.0,
+            "write": 180.0,
+            "read": 180.0,
+            "pool": 180.0,
+        }
+        raise error("offline", request=request)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         provider = OpenAICompatibleProvider(configured_settings(), http_client=http_client)
         with pytest.raises(LLMUnavailableError) as exc_info:
             await provider.generate([ChatMessage(role="user", content="hello")])
 
-    assert exc_info.value.code == "llm_unavailable"
+    assert exc_info.value.code == code
     assert "offline" not in exc_info.value.message
 
 

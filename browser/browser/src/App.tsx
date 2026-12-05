@@ -4,7 +4,7 @@ import { Alert, Button } from 'antd';
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { useConnection } from './connection';
 import ConnectPage from './connect';
-import PageTransition from './page-transition';
+import PendingPage from './page-transition';
 import { TaskSubmissionProvider, useSubmission } from './task-submission';
 import WorkspaceDock from './workspace-dock';
 import { ThemeToggle } from './appearance';
@@ -47,7 +47,7 @@ function WorkspaceLayout() {
       <main className="app-content" id="workspace-content" tabIndex={-1}>
         {submission.pending && <Alert type="warning" title="有一笔任务提交结果未确认，不要直接新建另一轮。"
           action={<Button onClick={submission.reveal}>核查原提交</Button>} />}
-        <PageTransition key={location.pathname}><Suspense fallback={null}><Outlet /></Suspense></PageTransition>
+        <div className="page-transition" key={pathname}><Suspense fallback={<PendingPage />}><Outlet /></Suspense></div>
       </main>
   </div>;
 }

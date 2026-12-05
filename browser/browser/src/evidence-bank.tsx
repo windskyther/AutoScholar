@@ -3,9 +3,9 @@ import { Alert, Breadcrumb, Button, Collapse, Form, Input, Modal, Select, Space,
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { errorMessage } from './api';
+import PendingPage from './page-transition';
 import { useConnection } from './connection';
 import { dateLabel, PageHeading, QueryError, StatusBadge } from './components';
-import { usePageReady } from './page-transition';
 import NumberSlider from './number-slider';
 import type { BankClaim, EvidencePolicy } from './evidence-types';
 import { SNAPSHOT_REFRESH_MS } from './snapshot-refresh';
@@ -33,7 +33,6 @@ export default function EvidenceBank() {
   const project = useQuery({ queryKey: ['project', projectId], queryFn: ({ signal }) => api!.project(projectId, signal) });
   const bank = useQuery({ queryKey: ['evidence-bank', projectId, page, q, status, kind], enabled: enabled && project.isSuccess,
     queryFn: ({ signal }) => api!.projectEvidence(projectId, page, q, status, kind, signal), refetchInterval: SNAPSHOT_REFRESH_MS });
-  usePageReady(!project.isPending && (!enabled || !bank.isPending || project.isError));
   async function act(action: () => Promise<unknown>) {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null);
@@ -55,7 +54,7 @@ export default function EvidenceBank() {
         setNotice(`已排队 ${result.queued_tasks} 个目标，整理 ${result.pending_claims} 条待复核结论。${result.next_cursor ? '本批已处理 50 个目标，可继续整理下一批。' : ''}`);
       }) });
   }
-  if (project.isPending) return null;
+  if (project.isPending) return <PendingPage />;
   if (project.isError) return <QueryError error={project.error} retry={() => void project.refetch()} />;
   if (!enabled) return <Alert type="info" title="项目证据库暂不可用。" />;
   return <>
