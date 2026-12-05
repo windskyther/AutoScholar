@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect } from 'react';
+import { lazy, Suspense, useLayoutEffect, ViewTransition } from 'react';
 import { SettingOutlined } from '@ant-design/icons';
 import { Alert, Button } from 'antd';
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
@@ -47,7 +47,9 @@ function WorkspaceLayout() {
       <main className="app-content" id="workspace-content" tabIndex={-1}>
         {submission.pending && <Alert type="warning" title="有一笔任务提交结果未确认，不要直接新建另一轮。"
           action={<Button onClick={submission.reveal}>核查原提交</Button>} />}
-        <div className="page-transition" key={pathname}><Suspense fallback={<PendingPage />}><Outlet /></Suspense></div>
+        <ViewTransition key={pathname} name="workspace-page" enter="none" exit="none" update="none" share="auto">
+          <div className="page-transition"><Suspense fallback={<PendingPage />}><Outlet /></Suspense></div>
+        </ViewTransition>
       </main>
   </div>;
 }

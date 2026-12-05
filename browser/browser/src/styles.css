@@ -281,6 +281,21 @@ input[type='file'] { max-width: 100%; }
 .usage-footnote { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 24px; font-size: 12px; }
 .usage-empty { padding: 70px 10px; }
 .usage-metrics strong { overflow-wrap: anywhere; }
+:root { view-transition-name: none; }
+::view-transition { pointer-events: none; }
+::view-transition-group(workspace-page) { animation-duration: var(--navigation-duration); }
+::view-transition-old(workspace-page), ::view-transition-new(workspace-page) {
+  mix-blend-mode: plus-lighter;
+  animation: workspace-page-in var(--navigation-duration) var(--navigation-easing) both;
+}
+::view-transition-old(workspace-page) { animation-name: workspace-page-out; }
+@keyframes workspace-page-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes workspace-page-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(workspace-page), ::view-transition-old(workspace-page),
+  ::view-transition-new(workspace-page) { animation: none; }
+  ::view-transition-old(workspace-page) { opacity: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .dock-icon { transition: transform 260ms ease, box-shadow 260ms ease, color var(--navigation-duration) var(--navigation-easing), border-color var(--navigation-duration) var(--navigation-easing); }
   .dock-item, .dock-selection { transition: background-color var(--navigation-duration) var(--navigation-easing); }
